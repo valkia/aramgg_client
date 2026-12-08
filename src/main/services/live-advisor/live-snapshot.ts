@@ -8,17 +8,14 @@ import type {
 } from '../../../shared/live-advisor-types.ts'
 
 export interface RosterChampionEntry {
-  championId: number
-  alias?: string
-  name?: string
-  nameCN?: string
-  nameEN?: string
-  title?: string
+  championId: number; alias?: string; name?: string; nameCN?: string; nameEN?: string; title?: string
 }
 
-export interface LiveAdvisorAugmentState {
-  myAugments: number[]
-  candidateAugments: number[]
+export interface LiveAdvisorAugmentState { myAugments: number[]; candidateAugments: number[] }
+
+export interface LiveSnapshotDiagnostics {
+  playerCount: number; hasActivePlayer: boolean; matchedLocalBy: 'identity' | 'fallback-champion' | 'none'
+  myTeam: string | null; gameMode: string | null; unresolvedRawChampions: string[]
 }
 
 const IGNORED_ENEMY_ITEM_IDS = new Set([2052, 220013, 3340, 3363, 3364])
@@ -129,40 +126,63 @@ function inferAdvantage(killsDiff: number | null): LiveAdvisorAdvantage {
 const formatChampionLabel = (entry: RosterChampionEntry | null): string | null =>
   entry ? entry.name || entry.nameCN || entry.nameEN || entry.alias || null : null
 
+function resolveLocalPlayer(
+  allPlayers: Record<string, unknown>[],
+  activePlayer: Record<string, unknown>,
+  lookup: ReturnType<typeof buildChampionLookup>,
+  fallbackChampionId?: number | null,
+): { index: number; matchedBy: LiveSnapshotDiagnostics['matchedLocalBy'] } {
+  const index = findLocalPlayerIndex(allPlayers, activePlayer)
+  if (index >= 0) return { index, matchedBy: 'identity' }
+  if (fallbackChampionId) {
+    const byFallback = allPlayers.findIndex(
+      (player) => resolveChampionEntry(player, lookup)?.championId === fallbackChampionId,
+    )
+    if (byFallback >= 0) return { index: byFallback, matchedBy: 'fallback-champion' }
+  }
+  return { index: -1, matchedBy: 'none' }
+}
+
 /**
- * 将 Riot Live Client Data（allgamedata）与本地海克斯实时状态转换为严格脱敏的对局请求体。
+ * 将 Riot Live Client Data（allgamedata）与本地海克斯实时状态转换为严格脱敏的对局请求体与诊断信息。
  * 不保留任何召唤师名、Riot ID、PUUID 或 gameId。
  */
-export function buildSnapshotFromLiveClientData(params: {
+export function buildSnapshotWithDiagnostics(params: {
   allGameData: unknown
   roster: RosterChampionEntry[]
   augmentState?: LiveAdvisorAugmentState
   locale: SupportedDataLocale
   fallbackChampionId?: number | null
   now?: number
-}): LiveAdvisorMatchSnapshot | null {
-  if (!isRecord(params.allGameData)) return null
-  const allPlayers = (Array.isArray(params.allGameData.allPlayers) ? params.allGameData.allPlayers : []).filter(isRecord)
-  if (allPlayers.length === 0) return null
-
-  const activePlayer = isRecord(params.allGameData.activePlayer) ? params.allGameData.activePlayer : {}
-  const gameData = isRecord(params.allGameData.gameData) ? params.allGameData.gameData : {}
-  const lookup = buildChampionLookup(params.roster)
-
-  let localIndex = findLocalPlayerIndex(allPlayers, activePlayer)
-  if (localIndex < 0 && params.fallbackChampionId) {
-    localIndex = allPlayers.findIndex(
-      (player) => resolveChampionEntry(player, lookup)?.championId === params.fallbackChampionId,
-    )
+}): { snapshot: LiveAdvisorMatchSnapshot | null; diagnostics: LiveSnapshotDiagnostics } {
+  const diagnostics: LiveSnapshotDiagnostics = {
+    playerCount: 0, hasActivePlayer: false, matchedLocalBy: 'none', myTeam: null, gameMode: null, unresolvedRawChampions: [],
   }
-  if (localIndex < 0) return null
+  if (!isRecord(params.allGameData)) return { snapshot: null, diagnostics }
+  const allPlayers = (Array.isArray(params.allGameData.allPlayers) ? params.allGameData.allPlayers : []).filter(isRecord)
+  const hasActivePlayer = isRecord(params.allGameData.activePlayer)
+  const activePlayer = hasActivePlayer ? (params.allGameData.activePlayer as Record<string, unknown>) : {}
+  const gameData = isRecord(params.allGameData.gameData) ? params.allGameData.gameData : {}
+  diagnostics.playerCount = allPlayers.length
+  diagnostics.hasActivePlayer = hasActivePlayer
+  diagnostics.gameMode = typeof gameData.gameMode === 'string' ? gameData.gameMode : null
+  if (allPlayers.length === 0) return { snapshot: null, diagnostics }
+
+  const lookup = buildChampionLookup(params.roster)
+  const { index: localIndex, matchedBy } = resolveLocalPlayer(allPlayers, activePlayer, lookup, params.fallbackChampionId)
+  diagnostics.matchedLocalBy = matchedBy
+  if (localIndex < 0) return { snapshot: null, diagnostics }
 
   const localPlayer = allPlayers[localIndex]!
   const myEntry = resolveChampionEntry(localPlayer, lookup)
   const myChampionId = myEntry?.championId ?? (params.fallbackChampionId ?? 0)
-  if (!Number.isSafeInteger(myChampionId) || myChampionId <= 0) return null
+  if (!Number.isSafeInteger(myChampionId) || myChampionId <= 0) {
+    diagnostics.unresolvedRawChampions.push(String(localPlayer.rawChampionName ?? localPlayer.championName ?? 'unknown'))
+    return { snapshot: null, diagnostics }
+  }
 
   const myTeam = String(localPlayer.team ?? '').trim().toUpperCase()
+  diagnostics.myTeam = myTeam || null
   const allyIds: number[] = []
   const enemyIds: number[] = []
   const enemyRawItems: number[] = []
@@ -174,10 +194,13 @@ export function buildSnapshotFromLiveClientData(params: {
     const isAlly = myTeam ? team === myTeam : index === localIndex
     if (isAlly) allyKills += extractPlayerKills(player)
     else enemyKills += extractPlayerKills(player)
-
     if (index === localIndex) return
     const entry = resolveChampionEntry(player, lookup)
     if (entry) (isAlly ? allyIds : enemyIds).push(entry.championId)
+    else {
+      const raw = String(player.rawChampionName ?? player.championName ?? '').trim()
+      if (raw) diagnostics.unresolvedRawChampions.push(raw)
+    }
     if (!isAlly) {
       enemyRawItems.push(...extractPlayerItemIds(player).filter((id) => !IGNORED_ENEMY_ITEM_IDS.has(id)))
     }
@@ -194,7 +217,6 @@ export function buildSnapshotFromLiveClientData(params: {
   const rawTime = Number(gameData.gameTime)
   const gameTimeSeconds = Number.isFinite(rawTime) && rawTime >= 0 ? Math.floor(rawTime) : null
   const killsDiff = myTeam ? allyKills - enemyKills : null
-
   const request: LiveAdvisorRequestInput = {
     myChampion: myChampionId,
     ...(allyChampions.length > 0 ? { allyChampions } : {}),
@@ -213,25 +235,23 @@ export function buildSnapshotFromLiveClientData(params: {
   }
 
   return {
-    source: 'live-client',
-    capturedAt: params.now ?? Date.now(),
-    locale: params.locale,
-    request,
-    summary: {
-      myChampionId,
-      myChampionName: formatChampionLabel(myEntry),
-      allyCount: allyChampions.length,
-      enemyCount: enemyChampions.length,
-      myItemCount: myItems.length,
-      enemyItemCount: enemyKeyItems.length,
-      myAugmentCount: myAugments.length,
-      candidateAugmentCount: candidateAugments.length,
-      gold,
-      gameTimeSeconds,
-      killsDiff,
+    diagnostics,
+    snapshot: {
+      source: 'live-client',
+      capturedAt: params.now ?? Date.now(),
+      locale: params.locale,
+      request,
+      summary: {
+        myChampionId, myChampionName: formatChampionLabel(myEntry), allyCount: allyChampions.length,
+        enemyCount: enemyChampions.length, myItemCount: myItems.length, enemyItemCount: enemyKeyItems.length,
+        myAugmentCount: myAugments.length, candidateAugmentCount: candidateAugments.length, gold, gameTimeSeconds, killsDiff,
+      },
     },
   }
 }
+
+export const buildSnapshotFromLiveClientData = (params: Parameters<typeof buildSnapshotWithDiagnostics>[0]) =>
+  buildSnapshotWithDiagnostics(params).snapshot
 
 export function buildFallbackMatchSnapshot(params: {
   championId: number
@@ -263,17 +283,10 @@ export function buildFallbackMatchSnapshot(params: {
     locale: params.locale,
     request,
     summary: {
-      myChampionId: params.championId,
-      myChampionName: formatChampionLabel(entry),
-      allyCount: allyChampions.length,
-      enemyCount: enemyChampions.length,
-      myItemCount: 0,
-      enemyItemCount: 0,
-      myAugmentCount: myAugments.length,
-      candidateAugmentCount: candidateAugments.length,
-      gold: params.useSampleEnemies ? 1800 : null,
-      gameTimeSeconds: params.useSampleEnemies ? 420 : null,
-      killsDiff: params.useSampleEnemies ? 0 : null,
+      myChampionId: params.championId, myChampionName: formatChampionLabel(entry), allyCount: allyChampions.length,
+      enemyCount: enemyChampions.length, myItemCount: 0, enemyItemCount: 0, myAugmentCount: myAugments.length,
+      candidateAugmentCount: candidateAugments.length, gold: params.useSampleEnemies ? 1800 : null,
+      gameTimeSeconds: params.useSampleEnemies ? 420 : null, killsDiff: params.useSampleEnemies ? 0 : null,
     },
   }
 }

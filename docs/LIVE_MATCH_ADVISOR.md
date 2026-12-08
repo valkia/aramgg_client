@@ -58,12 +58,13 @@
 | 主进程服务 | `src/main/services/live-advisor/api-key-store.ts` | API Key 格式校验、`safeStorage` 加密存取与脱敏输出 |
 | 主进程服务 | `src/main/services/live-advisor/live-snapshot.ts` | 解析 LiveClient `allgamedata` + 实时海克斯状态为匿名请求体 |
 | 主进程服务 | `src/main/services/live-advisor/advisor-client.ts` | 调用 `POST /api/v1/{locale}/advise`、解析额度头与错误归一化 |
-| 主进程服务 | `src/main/services/live-advisor/service.ts` | 编排采集、缓存最近结果、离线示例快照连通测试 |
+| 主进程服务 | `src/main/services/live-advisor/diagnostics.ts` | 脱敏日志摘要工具（完整匿名入参、快照诊断与分析结果结构化摘要） |
+| 主进程服务 | `src/main/services/live-advisor/service.ts` | 编排采集、缓存最近结果、离线示例快照连通测试与全链路 `INFO` 日志 |
 | 主进程 IPC | `src/main/services/live-advisor/ipc-handlers.ts` | 通过 `trustedIpcMain` 注册 5 个受信任 IPC 通道 |
 | 渲染层配置 | `src/renderer/components/LiveAdvisorConfig.vue` | 主窗口个人 API Key 配置、打开控制台领 Key、一键连通测试 |
 | 渲染层局内 | `src/renderer/components/LiveAdvisorPanel.vue` + `live-advisor/LiveAdvisorResult.vue` | 英雄详情窗「实时决策」Tab 面板（窄侧边栏保持原 2 Tab） |
 | 渲染层多语言 | `src/renderer/i18n/live-advisor.ts` | 完整的 `zh-CN`、`en-US`、`zh-TW` 三语词条 |
-| 单元测试 | `tests/unit/live-advisor.test.ts` | Key 存储、脱敏快照提取、HTTP 契约与错误映射单测 |
+| 单元测试 | `tests/unit/live-advisor.test.ts` + `live-advisor-diagnostics.test.ts` | Key 存储、脱敏快照提取、未识别英雄诊断、日志脱敏与 HTTP 契约单测 |
 
 ---
 
@@ -148,3 +149,21 @@ npm run build
 1. 启动 `npm run dev`，在主窗口「实时对局决策」卡片填入你在 `https://data.dtodo.cn/developer.html` 获取的 `hx_live_*` 个人 Key 并点击保存。
 2. 点击「测试连接」确认接口返回 `200`、延迟与剩余额度。
 3. 进入一局海克斯大乱斗，在英雄详情窗切换到「实时决策」Tab，在选海克斯或回家买装备时点击「分析当前局势」，核对敌我阵容识别、候选海克斯加权排序与下一件对策装推荐。
+
+---
+
+## 6. 实机排查与调试日志速查
+
+全部关键步骤默认以 `INFO` / `WARN` 级别落盘到客户端日志目录的 `app-YYYY-MM-DD.log`（无需额外调低 `LOG_LEVEL`），搜索 `[live-advisor]` 即可串联整次对局分析链路：
+
+| 日志关键字 | 排查内容 |
+| --- | --- |
+| `[live-advisor] key status checked` / `personal API key updated` / `rejected` | Key 是否生效、加密模式（`safeStorage` / 回退）、掩码后四位、目标 `apiOrigin` 及格式拒绝原因（不记录明文 Key） |
+| `[live-advisor] session selected augments updated` / `cleared` | 本局已选海克斯的增量追加与离开 `InProgress` 时的自动清空 |
+| `[live-advisor] collect snapshot start` | 当前语言、本地英雄表加载数量、LCU 监控阶段、当前已捕获的 `myAugments` 与 `candidateAugments` |
+| `[live-advisor] live-client snapshot collected` / `unavailable` / `probe threw error` | `127.0.0.1:2999` 探测耗时、命中玩家方式（`identity` / `fallback-champion` / `none`）、阵营、游戏模式与未映射英雄 `unresolvedRawChampions` |
+| `[live-advisor] analyze request start` | 实际请求 URL 与完整匿名 JSON 入参（双方英雄 ID、双方装备 ID、已选与候选海克斯 ID、金币与人头差） |
+| `[live-advisor] analyze succeeded` / `analyze failed` | 客户端端到端耗时、服务端耗时、`dataVersion`/`publicPatch`、敌方威胁画像、候选海克斯得分排序、推荐装备/过渡小件/鞋子、额度头，或 HTTP 状态码/错误码/截断错误详情/超时信息 |
+| `scope: "live-advisor-ui"` | 渲染层按钮点击、结果渲染与界面错误展示事件 |
+
+> 隐私约束：以上所有日志均经过脱敏摘要，绝不写入明文 `hx_live_*` Key、`Authorization` 头、`PUUID`、`Riot ID`、召唤师名称或对局 `gameId`。

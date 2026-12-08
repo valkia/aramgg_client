@@ -90,6 +90,7 @@ export async function requestLiveMatchAdvice(params: {
     if (!response.ok) {
       const errorObj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
       const bodyError = typeof errorObj?.error === 'string' ? errorObj.error : null
+      const bodyDetail = typeof errorObj?.message === 'string' ? errorObj.message.slice(0, 180) : null
       if (typeof errorObj?.retryAfterSeconds === 'number' && quota.retryAfterSeconds == null) {
         quota.retryAfterSeconds = errorObj.retryAfterSeconds
       }
@@ -99,7 +100,7 @@ export async function requestLiveMatchAdvice(params: {
         quota,
         httpStatus: response.status,
         errorCode: classifyHttpError(response.status, bodyError),
-        error: bodyError ?? `HTTP ${response.status}`,
+        error: bodyError ? (bodyDetail ? `${bodyError}: ${bodyDetail}` : bodyError) : `HTTP ${response.status}`,
       }
     }
 
@@ -122,7 +123,12 @@ export async function requestLiveMatchAdvice(params: {
       httpStatus: response.status,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const isAbort = error instanceof Error && error.name === 'AbortError'
+    const message = isAbort
+      ? `Request timed out after ${timeoutMs}ms`
+      : error instanceof Error
+        ? `${error.name}: ${error.message}`
+        : String(error)
     return {
       success: false,
       snapshot: params.snapshot,

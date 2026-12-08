@@ -169,10 +169,16 @@ async function refreshSnapshot() {
   }
 }
 
+function logUiInfo(event: string, payload: Record<string, unknown>) {
+  if (!hasElectronAPI() || !window.electronAPI?.diagnostics?.logRendererInfo) return
+  electronAPI.diagnostics.logRendererInfo({ scope: 'live-advisor-ui', event, ...payload })
+}
+
 async function runAnalyze(useSampleMatch: boolean) {
   if (!hasLiveAdvisorApi()) return
   analyzing.value = true
   errorMessage.value = ''
+  logUiInfo('analyze-clicked', { useSampleMatch, championId: props.championId ?? null, snapshotSource: snapshot.value?.source ?? null })
   try {
     const res = await electronAPI.liveAdvisor.analyze({
       fallbackChampionId: props.championId ?? null,
@@ -182,11 +188,19 @@ async function runAnalyze(useSampleMatch: boolean) {
     if (res.quota) quota.value = res.quota
     if (!res.success || !res.data) {
       errorMessage.value = formatError(res.errorCode, res.quota?.retryAfterSeconds, res.error)
+      logUiInfo('analyze-error-shown', { errorCode: res.errorCode ?? null, httpStatus: res.httpStatus ?? null })
       return
     }
     advice.value = res.data
+    logUiInfo('analyze-result-rendered', {
+      championId: res.data.champion.id,
+      augments: res.data.augmentRecommendation?.candidates.length ?? 0,
+      items: res.data.itemRecommendation?.nextItems.length ?? 0,
+      latencyMs: res.data.meta.latencyMs,
+    })
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : String(error)
+    logUiInfo('analyze-exception', { message: errorMessage.value })
   } finally {
     analyzing.value = false
   }

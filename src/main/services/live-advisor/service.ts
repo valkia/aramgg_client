@@ -12,11 +12,12 @@ import store from '../../modules/app-store.ts'
 import { getChampionMonitorState } from '../../modules/champion-monitor-state.ts'
 import logger from '../../modules/logger.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
-import { requestLiveMatchAdvice } from './advisor-client.ts'
+import { mapClientLocaleToApiLocale, requestLiveMatchAdvice } from './advisor-client.ts'
 import { LiveAdvisorApiKeyStore, type SafeStorageAdapter } from './api-key-store.ts'
+import { summarizeAnalyzeResultForLog, summarizeRequestForLog, summarizeSnapshotForLog } from './diagnostics.ts'
 import {
   buildFallbackMatchSnapshot,
-  buildSnapshotFromLiveClientData,
+  buildSnapshotWithDiagnostics,
   type RosterChampionEntry,
 } from './live-snapshot.ts'
 
@@ -49,21 +50,35 @@ async function loadSafeRoster(): Promise<RosterChampionEntry[]> {
     const roster = await loadChampionRoster(getDataLocale())
     return Array.isArray(roster) ? (roster as RosterChampionEntry[]) : []
   } catch (error) {
-    logger.debug('[live-advisor] failed to load champion roster:', (error as Error).message)
+    logger.warn('[live-advisor] failed to load champion roster', {
+      locale: getDataLocale(),
+      error: (error as Error).message,
+    })
     return []
   }
 }
 
 export function getLiveAdvisorKeyStatus(): LiveAdvisorKeyStatusResult {
-  return {
-    success: true,
-    data: keyStore.getStatus(),
-  }
+  const status = keyStore.getStatus()
+  logger.info('[live-advisor] key status checked', {
+    configured: status.configured,
+    storageMode: status.storageMode,
+    encryptionAvailable: status.encryptionAvailable,
+    maskedKey: status.maskedKey,
+    apiOrigin: status.apiOrigin,
+  })
+  return { success: true, data: status }
 }
 
 export function setLiveAdvisorApiKey(rawKey: unknown): LiveAdvisorKeyStatusResult {
   const saved = keyStore.saveKey(rawKey)
   if (!saved.ok) {
+    const trimmed = typeof rawKey === 'string' ? rawKey.trim() : ''
+    logger.warn('[live-advisor] personal API key rejected', {
+      length: trimmed.length,
+      hasExpectedPrefix: trimmed.startsWith('hx_live_'),
+      hasWhitespace: /\s/.test(trimmed),
+    })
     return {
       success: false,
       errorCode: 'invalid_api_key_format',
@@ -73,27 +88,24 @@ export function setLiveAdvisorApiKey(rawKey: unknown): LiveAdvisorKeyStatusResul
   }
   logger.info('[live-advisor] personal API key updated', {
     storageMode: saved.status.storageMode,
+    encryptionAvailable: saved.status.encryptionAvailable,
     maskedKey: saved.status.maskedKey,
+    apiOrigin: saved.status.apiOrigin,
   })
-  return {
-    success: true,
-    data: saved.status,
-  }
+  return { success: true, data: saved.status }
 }
 
 export function clearLiveAdvisorApiKey(): LiveAdvisorKeyStatusResult {
   const status = keyStore.clearKey()
   logger.info('[live-advisor] personal API key cleared')
-  return {
-    success: true,
-    data: status,
-  }
+  return { success: true, data: status }
 }
 
 export async function collectLiveAdvisorSnapshot(options?: {
   fallbackChampionId?: number | null
   useSampleMatch?: boolean
 }): Promise<LiveAdvisorSnapshotResult> {
+  const startedAt = Date.now()
   const locale = getDataLocale()
   const roster = await loadSafeRoster()
   const monitor = getChampionMonitorState()
@@ -103,11 +115,26 @@ export async function collectLiveAdvisorSnapshot(options?: {
     normalizePositiveInt(monitor.selectedChampionId) ??
     normalizePositiveInt(monitor.lastChampionId)
 
+  logger.info('[live-advisor] collect snapshot start', {
+    locale,
+    rosterCount: roster.length,
+    useSampleMatch: Boolean(options?.useSampleMatch),
+    monitorPhase: monitor.phase,
+    selectedChampionId: monitor.selectedChampionId,
+    lastChampionId: monitor.lastChampionId,
+    fallbackId,
+    myAugments: augmentState.myAugments,
+    candidateAugments: augmentState.candidateAugments,
+    augmentObservedAt: augmentState.observedAt,
+  })
+
   if (!options?.useSampleMatch) {
+    const probeStartedAt = Date.now()
     try {
       const liveClient = await getLCUServiceInstance().getLiveClientAllGameData()
+      const probeDurationMs = Date.now() - probeStartedAt
       if (liveClient?.status === 200 && liveClient.data) {
-        const snapshot = buildSnapshotFromLiveClientData({
+        const { snapshot, diagnostics } = buildSnapshotWithDiagnostics({
           allGameData: liveClient.data,
           roster,
           augmentState,
@@ -115,11 +142,30 @@ export async function collectLiveAdvisorSnapshot(options?: {
           fallbackChampionId: fallbackId,
         })
         if (snapshot) {
+          logger.info('[live-advisor] live-client snapshot collected', {
+            probeDurationMs,
+            totalDurationMs: Date.now() - startedAt,
+            ...summarizeSnapshotForLog(snapshot, diagnostics),
+          })
           return { success: true, data: snapshot }
         }
+        logger.warn('[live-advisor] live-client returned 200 but snapshot could not be resolved', {
+          probeDurationMs,
+          diagnostics,
+          fallbackId,
+        })
+      } else {
+        logger.info('[live-advisor] live-client unavailable', {
+          probeDurationMs,
+          status: liveClient?.status ?? null,
+          hasData: Boolean(liveClient?.data),
+        })
       }
     } catch (error) {
-      logger.debug('[live-advisor] live client probe failed:', (error as Error).message)
+      logger.warn('[live-advisor] live-client probe threw error', {
+        probeDurationMs: Date.now() - probeStartedAt,
+        error: (error as Error).message,
+      })
     }
   }
 
@@ -133,10 +179,12 @@ export async function collectLiveAdvisorSnapshot(options?: {
       locale,
       useSampleEnemies: true,
     })
+    logger.info('[live-advisor] sample snapshot built', summarizeSnapshotForLog(snapshot))
     return { success: true, data: snapshot }
   }
 
   if (!fallbackId) {
+    logger.info('[live-advisor] snapshot empty: no active live match and no fallback champion')
     return { success: true, data: null }
   }
 
@@ -149,6 +197,7 @@ export async function collectLiveAdvisorSnapshot(options?: {
     locale,
     useSampleEnemies: false,
   })
+  logger.info('[live-advisor] fallback snapshot built', summarizeSnapshotForLog(snapshot))
   return { success: true, data: snapshot }
 }
 
@@ -157,6 +206,10 @@ export async function analyzeLiveMatch(
 ): Promise<LiveAdvisorAnalyzeResult> {
   const apiKey = keyStore.readPlainKey()
   if (!apiKey) {
+    logger.warn('[live-advisor] analyze blocked: missing API key', {
+      useSampleMatch: Boolean(options.useSampleMatch),
+      fallbackChampionId: options.fallbackChampionId ?? null,
+    })
     return {
       success: false,
       errorCode: 'missing_api_key',
@@ -170,6 +223,10 @@ export async function analyzeLiveMatch(
   })
   const snapshot: LiveAdvisorMatchSnapshot | null = snapshotResult.data ?? null
   if (!snapshot) {
+    logger.warn('[live-advisor] analyze blocked: missing champion snapshot', {
+      useSampleMatch: Boolean(options.useSampleMatch),
+      fallbackChampionId: options.fallbackChampionId ?? null,
+    })
     return {
       success: false,
       errorCode: 'missing_champion',
@@ -193,6 +250,16 @@ export async function analyzeLiveMatch(
     },
   }
 
+  const apiLocale = mapClientLocaleToApiLocale(snapshot.locale)
+  const endpointUrl = `${ADVISOR_API_ORIGIN.replace(/\/+$/, '')}/api/v1/${apiLocale}/advise`
+  logger.info('[live-advisor] analyze request start', {
+    endpointUrl,
+    source: snapshot.source,
+    locale: snapshot.locale,
+    request: summarizeRequestForLog(requestBody),
+  })
+
+  const requestStartedAt = Date.now()
   const result = await requestLiveMatchAdvice({
     apiOrigin: ADVISOR_API_ORIGIN,
     apiKey,
@@ -200,23 +267,13 @@ export async function analyzeLiveMatch(
     requestBody,
     snapshot,
   })
+  const clientDurationMs = Date.now() - requestStartedAt
+  const logPayload = summarizeAnalyzeResultForLog({ result, endpointUrl, clientDurationMs })
 
   if (result.success) {
-    logger.info('[live-advisor] analyze succeeded', {
-      source: snapshot.source,
-      championId: snapshot.summary.myChampionId,
-      enemies: snapshot.summary.enemyCount,
-      candidates: requestBody.candidateAugments?.length ?? 0,
-      latencyMs: result.data?.meta.latencyMs ?? null,
-      creditsRemaining: result.quota?.creditsRemaining ?? null,
-      tier: result.quota?.advisorTier ?? null,
-    })
+    logger.info('[live-advisor] analyze succeeded', logPayload)
   } else {
-    logger.warn('[live-advisor] analyze failed', {
-      source: snapshot.source,
-      httpStatus: result.httpStatus ?? null,
-      errorCode: result.errorCode ?? null,
-    })
+    logger.warn('[live-advisor] analyze failed', logPayload)
   }
 
   return result

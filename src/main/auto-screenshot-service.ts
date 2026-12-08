@@ -202,6 +202,10 @@ class AutoScreenshotService {
             const pickedId = Number(details.id)
             if (Number.isSafeInteger(pickedId) && pickedId > 0 && !this.sessionSelectedAugmentIds.includes(pickedId)) {
                 this.sessionSelectedAugmentIds = [...this.sessionSelectedAugmentIds, pickedId].slice(-4)
+                logger.info('[live-advisor] session selected augments updated', {
+                    pickedId,
+                    myAugments: this.sessionSelectedAugmentIds,
+                })
             }
             this.clearAugmentState('tencent-selection-completed')
         }, timing => this._onTencentCandidatesReady(timing))
@@ -400,6 +404,12 @@ class AutoScreenshotService {
             this.candidateStreak = 0
             this.pendingFullCapture = false
             this.fullOcrCooldownUntil = 0
+            if (this.sessionSelectedAugmentIds.length > 0) {
+                logger.info('[live-advisor] session selected augments cleared', {
+                    reason: `gameflow-${phase}`,
+                    previousAugments: this.sessionSelectedAugmentIds,
+                })
+            }
             this.sessionSelectedAugmentIds = []
             this._setCaptureMode('idle', `gameflow-${phase}`)
             if (this.lastDetectedAugmentIds.length > 0) {
