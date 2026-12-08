@@ -1,0 +1,226 @@
+import type { SupportedDataLocale } from './ipc-contract.ts'
+
+export type LiveAdvisorStorageMode = 'safeStorage' | 'plain-fallback' | 'none'
+
+export interface LiveAdvisorKeyStatus {
+  configured: boolean
+  maskedKey: string | null
+  encryptionAvailable: boolean
+  storageMode: LiveAdvisorStorageMode
+  apiOrigin: string
+}
+
+export interface LiveAdvisorKeyStatusResult {
+  success: boolean
+  data?: LiveAdvisorKeyStatus
+  error?: string
+  errorCode?: LiveAdvisorErrorCode
+}
+
+export type LiveAdvisorPhase = 'early' | 'mid' | 'late'
+export type LiveAdvisorAdvantage = 'ahead' | 'even' | 'behind'
+export type LiveAdvisorMode = 'both' | 'augments' | 'items'
+export type LiveAdvisorSnapshotSource = 'live-client' | 'champ-select' | 'fallback' | 'sample'
+
+export interface LiveAdvisorGameState {
+  gameTimeSeconds?: number
+  phase?: LiveAdvisorPhase
+  advantage?: LiveAdvisorAdvantage
+  killsDiff?: number
+}
+
+export interface LiveAdvisorRequestInput {
+  myChampion: number
+  allyChampions?: number[]
+  enemyChampions?: number[]
+  myAugments?: number[]
+  candidateAugments?: number[]
+  myItems?: number[]
+  enemyKeyItems?: number[]
+  gold?: number
+  gameState?: LiveAdvisorGameState
+  options?: {
+    mode?: LiveAdvisorMode
+    maxNextItems?: number
+  }
+}
+
+export interface LiveAdvisorMatchSnapshot {
+  source: LiveAdvisorSnapshotSource
+  capturedAt: number
+  locale: SupportedDataLocale
+  request: LiveAdvisorRequestInput
+  summary: {
+    myChampionId: number
+    myChampionName: string | null
+    allyCount: number
+    enemyCount: number
+    myItemCount: number
+    enemyItemCount: number
+    myAugmentCount: number
+    candidateAugmentCount: number
+    gold: number | null
+    gameTimeSeconds: number | null
+    killsDiff: number | null
+  }
+}
+
+export interface LiveAdvisorSnapshotResult {
+  success: boolean
+  data?: LiveAdvisorMatchSnapshot | null
+  error?: string
+}
+
+export interface LiveAdvisorAnalyzeOptions {
+  fallbackChampionId?: number | null
+  useSampleMatch?: boolean
+  mode?: LiveAdvisorMode
+  maxNextItems?: number
+  candidateAugmentsOverride?: number[]
+}
+
+export interface LiveAdvisorQuotaInfo {
+  creditsCost: number | null
+  creditsUsedToday: number | null
+  creditsDaily: number | null
+  creditsRemaining: number | null
+  bonusCreditsRemaining: number | null
+  creditSource: string | null
+  advisorTier: 'personal_limited' | 'paid_unlocked' | string | null
+  remaining1m: number | null
+  remaining10m: number | null
+  retryAfterSeconds: number | null
+}
+
+export interface LiveAdvisorAugmentCandidate {
+  query?: string
+  found: boolean
+  id: number | null
+  name: string
+  rarity: string | null
+  iconUrl: string | null
+  totalScore: number
+  verdict: 'best' | 'strong' | 'situational' | 'skip' | 'unknown'
+  stats: {
+    rank: number | null
+    tier: number | null
+    winRatePercent: number | null
+    games: number | null
+  } | null
+  breakdown: {
+    baseline: number
+    synergyWithOwned: number
+    matchupAdjustment: number
+  }
+  matchedTrios: Array<{
+    augments: string[]
+    winRatePercent: number | null
+    games: number
+  }>
+  reasons: string[]
+  warnings: string[]
+}
+
+export interface LiveAdvisorNextItem {
+  id: number
+  name: string
+  iconUrl: string | null
+  priceTotal: number | null
+  priority: 'urgent_counter' | 'counter' | 'core' | 'situational'
+  score: number
+  tags: string[]
+  reasons: string[]
+  componentTip?: {
+    id: number
+    name: string
+    iconUrl: string | null
+    priceTotal: number | null
+    reason: string
+  }
+}
+
+export interface LiveAdvisorBootsRecommendation {
+  id: number
+  name: string
+  iconUrl: string | null
+  alreadyOwned: boolean
+  ownedBootsId: number | null
+  note: string
+}
+
+export interface LiveAdvisorResponse {
+  meta: {
+    locale: string
+    gamePatch: string | null
+    publicPatch: string | null
+    dataVersion: string | null
+    engineVersion: string
+    confidence: 'high' | 'medium' | 'low'
+    phase: LiveAdvisorPhase
+    advantage: LiveAdvisorAdvantage
+    latencyMs: number
+    unresolvedChampions?: string[]
+  }
+  champion: {
+    id: number
+    name: string
+    alias: string
+    damageType: 'ad' | 'ap' | 'hybrid' | 'tank'
+  }
+  matchSummary: {
+    enemyProfile: {
+      sampleSize: number
+      adShare: number
+      apShare: number
+      tankCount: number
+      highHealCount: number
+      heavyShieldCount: number
+      burstThreat: 'high' | 'medium' | 'low'
+      threats: string[]
+    }
+    allyProfile: {
+      sampleSize: number
+      hasFrontline: boolean
+      adShare: number
+      apShare: number
+      gaps: string[]
+    }
+    matchedBuildPath: {
+      tag: string
+      winRatePercent: number | null
+      games: number | null
+      fitReason: string
+    } | null
+  }
+  augmentRecommendation?: {
+    bestId: number | null
+    candidates: LiveAdvisorAugmentCandidate[]
+  }
+  itemRecommendation?: {
+    nextItems: LiveAdvisorNextItem[]
+    bootsRecommendation: LiveAdvisorBootsRecommendation | null
+  }
+  sourceUrl: string
+}
+
+export type LiveAdvisorErrorCode =
+  | 'missing_api_key'
+  | 'invalid_api_key_format'
+  | 'invalid_api_key'
+  | 'missing_champion'
+  | 'quota_exceeded'
+  | 'rate_limited'
+  | 'service_unavailable'
+  | 'bad_request'
+  | 'network_error'
+  | 'upstream_error'
+
+export interface LiveAdvisorAnalyzeResult {
+  success: boolean
+  data?: LiveAdvisorResponse
+  snapshot?: LiveAdvisorMatchSnapshot
+  quota?: LiveAdvisorQuotaInfo
+  httpStatus?: number
+  errorCode?: LiveAdvisorErrorCode
+  error?: string
+}

@@ -443,6 +443,11 @@
                 <p>{{ championDataLoading ? t('augment.reading') : t('augment.noData') }}</p>
               </div>
             </div>
+
+            <!-- 实时决策 Tab -->
+            <div v-if="!isSidePanel && activeTab === 'advisor'" class="tab-panel">
+              <LiveAdvisorPanel :champion-id="championId ? Number(championId) : null" />
+            </div>
           </div>
         </div>
 
@@ -526,6 +531,7 @@ import {
 import { useAugmentTooltip } from '../composables/use-augment-tooltip.ts'
 import AramBenchRecommendation from './AramBenchRecommendation.vue'
 import PatchTrendsPanel from './PatchTrendsPanel.vue'
+import LiveAdvisorPanel from './LiveAdvisorPanel.vue'
 import InGameGuide from './InGameGuide.vue'
 import { useI18n } from 'vue-i18n'
 
@@ -773,7 +779,12 @@ const configureCurrentChampionItems = async (automatic = false) => {
 const tabs = computed(() => [
   { key: 'augments', label: t('augment.tabs.augments') },
   { key: 'builds', label: t('augment.tabs.builds') },
-  ...(!isSidePanel.value ? [{ key: 'patches', label: t('augment.tabs.patches') }] : []),
+  ...(!isSidePanel.value
+    ? [
+        { key: 'patches', label: t('augment.tabs.patches') },
+        { key: 'advisor', label: t('augment.tabs.advisor') },
+      ]
+    : []),
 ])
 
 // 稀有度选项

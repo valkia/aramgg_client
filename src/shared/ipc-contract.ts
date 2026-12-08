@@ -1,4 +1,10 @@
 import type { ChampionPatchEvidence } from './patch-evidence.ts'
+import type {
+  LiveAdvisorAnalyzeOptions,
+  LiveAdvisorAnalyzeResult,
+  LiveAdvisorKeyStatusResult,
+  LiveAdvisorSnapshotResult,
+} from './live-advisor-types.ts'
 
 export type Unsubscribe = () => void
 
@@ -590,6 +596,13 @@ export interface ElectronAPI {
     createMock(): Promise<OperationResult & { data?: LooseRecord }>
     copyImage(dataUrl: string): Promise<OperationResult>
     saveImage(dataUrl: string, suggestedFilename?: string): Promise<OperationResult>
+  }
+  liveAdvisor: {
+    getKeyStatus(): Promise<LiveAdvisorKeyStatusResult>
+    setApiKey(apiKey: string): Promise<LiveAdvisorKeyStatusResult>
+    clearApiKey(): Promise<LiveAdvisorKeyStatusResult>
+    getMatchSnapshot(options?: { fallbackChampionId?: number | null }): Promise<LiveAdvisorSnapshotResult>
+    analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>
   }
   events: {
     on<K extends ElectronEventChannel>(

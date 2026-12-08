@@ -75,9 +75,9 @@ function deferred<T>() {
 
 describe('champion detail tabs', () => {
   it.each([
-    ['zh-CN', ['海克斯', '出装', '版本改动']],
-    ['en-US', ['Augments', 'Builds', 'Patch changes']],
-    ['zh-TW', ['增幅裝置', '出裝', '版本改動']],
+    ['zh-CN', ['海克斯', '出装', '版本改动', '实时决策']],
+    ['en-US', ['Augments', 'Builds', 'Patch changes', 'Live advice']],
+    ['zh-TW', ['增幅裝置', '出裝', '版本改動', '即時決策']],
   ] as const)('keeps augments as the default and mounts the whole patch panel only inside the third tab in %s', async (locale, labels) => {
     const { view } = await render(locale)
     const tabs = view.findAll('.tabs-list .tab-btn')

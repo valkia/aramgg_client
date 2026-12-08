@@ -199,6 +199,10 @@ class AutoScreenshotService {
                 observedAt: new Date(details.at).toISOString(), candidateIndex: details.index,
                 augmentKey: details.key, selectedAugmentId: details.id, idSource: 'local-catalogue',
             })
+            const pickedId = Number(details.id)
+            if (Number.isSafeInteger(pickedId) && pickedId > 0 && !this.sessionSelectedAugmentIds.includes(pickedId)) {
+                this.sessionSelectedAugmentIds = [...this.sessionSelectedAugmentIds, pickedId].slice(-4)
+            }
             this.clearAugmentState('tencent-selection-completed')
         }, timing => this._onTencentCandidatesReady(timing))
         this.isRunning = false
@@ -254,6 +258,7 @@ class AutoScreenshotService {
         this.lastDetectedAugmentIds = []
         this.lastDetectedAugments = []
         this.lastDetectedAugmentSlotFingerprints = []
+        this.sessionSelectedAugmentIds = []
         this.lastFullDetectionDiagnosticKey = ''
         this.lastFullDetectionDiagnosticLogAt = 0
         this.manualHiddenAugmentIds = []
@@ -317,6 +322,7 @@ class AutoScreenshotService {
         this.lastDetectedAugmentIds = []
         this.lastDetectedAugments = []
         this.lastDetectedAugmentSlotFingerprints = []
+        this.sessionSelectedAugmentIds = []
         this.lastFullDetectionDiagnosticKey = ''
         this.lastFullDetectionDiagnosticLogAt = 0
         this.manualHiddenAugmentIds = []
@@ -394,6 +400,7 @@ class AutoScreenshotService {
             this.candidateStreak = 0
             this.pendingFullCapture = false
             this.fullOcrCooldownUntil = 0
+            this.sessionSelectedAugmentIds = []
             this._setCaptureMode('idle', `gameflow-${phase}`)
             if (this.lastDetectedAugmentIds.length > 0) {
                 this.clearAugmentState(`gameflow-${phase}`)
@@ -403,6 +410,22 @@ class AutoScreenshotService {
 
     isAnalysisAllowedByGameflow() {
         return !this.gameflowPhase || this.gameflowPhase === 'InProgress' || this.gameflowPhase === 'None'
+    }
+
+    getLiveAdvisorAugmentState() {
+        const candidateAugments = (this.lastDetectedAugmentIds || [])
+            .map(id => Number(id))
+            .filter(id => Number.isSafeInteger(id) && id > 0)
+            .slice(0, 4)
+        const myAugments = (this.sessionSelectedAugmentIds || [])
+            .map(id => Number(id))
+            .filter(id => Number.isSafeInteger(id) && id > 0)
+            .slice(0, 4)
+        return {
+            myAugments,
+            candidateAugments,
+            observedAt: this.lastDetectedAugmentAt || null,
+        }
     }
 
     _isCurrentAnalysisRun(runId) {
@@ -1943,6 +1966,7 @@ class AutoScreenshotService {
         this.lastDetectedAugmentIds = []
         this.lastDetectedAugments = []
         this.lastDetectedAugmentSlotFingerprints = []
+        this.sessionSelectedAugmentIds = []
         this.lastFullDetectionDiagnosticKey = ''
         this.lastFullDetectionDiagnosticLogAt = 0
         this.manualHiddenAugmentIds = []

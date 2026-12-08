@@ -50,6 +50,7 @@ import { registerPreferencesIpcHandlers } from '../ipc/preferences-handlers.ts'
 import { registerSystemIpcHandlers } from '../ipc/system-handlers.ts'
 import { registerFeedbackIpcHandlers } from '../ipc/feedback-handlers.ts'
 import { registerChampionRankingsIpcHandlers } from '../ipc/champion-rankings-handlers.ts'
+import { registerLiveAdvisorIpcHandlers } from '../services/live-advisor/ipc-handlers.ts'
 import { trustedIpcMain as ipcMain } from '../security/trusted-ipc.ts'
 import { shouldRaiseOverlayWindow } from './overlay-window-state.ts'
 
@@ -370,6 +371,7 @@ export function registerIpcHandlers(isDev: boolean): void {
     registerSystemIpcHandlers()
     registerFeedbackIpcHandlers()
     registerChampionRankingsIpcHandlers()
+    registerLiveAdvisorIpcHandlers()
 
     ipcMain.on('renderer-ready', (event) => markRendererReady(event.sender))
 

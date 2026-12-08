@@ -174,6 +174,13 @@ const electronAPI: ElectronAPI = {
     saveImage: (dataUrl, suggestedFilename) =>
       ipcRenderer.invoke('post-game-share-save-image', dataUrl, suggestedFilename),
   },
+  liveAdvisor: {
+    getKeyStatus: () => ipcRenderer.invoke('live-advisor-get-key-status'),
+    setApiKey: (apiKey) => ipcRenderer.invoke('live-advisor-set-api-key', apiKey),
+    clearApiKey: () => ipcRenderer.invoke('live-advisor-clear-api-key'),
+    getMatchSnapshot: (options) => ipcRenderer.invoke('live-advisor-get-match-snapshot', options),
+    analyze: (options) => ipcRenderer.invoke('live-advisor-analyze', options),
+  },
   events: { on, once },
 }
 

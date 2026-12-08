@@ -219,6 +219,7 @@
                 </div>
 
                 <ItemSetInstaller />
+                <LiveAdvisorConfig />
                 <OverlayPreferences
                     @post-game-auto-show-changed="setPostGameShareAutoShowEnabled"
                 />
@@ -415,6 +416,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ItemSetInstaller from './ItemSetInstaller.vue'
 import OverlayPreferences from './OverlayPreferences.vue'
+import LiveAdvisorConfig from './LiveAdvisorConfig.vue'
 import ChampionMonitor from './ChampionMonitor.vue'
 import ChampionRankingsPanel from './ChampionRankingsPanel.vue'
 import MatchHistoryPanel from './MatchHistoryPanel.vue'

@@ -123,6 +123,13 @@ export const electronAPI: ElectronAPI = {
     copyImage: (...args) => requireElectronAPI().postGameShare.copyImage(...args),
     saveImage: (...args) => requireElectronAPI().postGameShare.saveImage(...args),
   },
+  liveAdvisor: {
+    getKeyStatus: () => requireElectronAPI().liveAdvisor.getKeyStatus(),
+    setApiKey: (apiKey) => requireElectronAPI().liveAdvisor.setApiKey(apiKey),
+    clearApiKey: () => requireElectronAPI().liveAdvisor.clearApiKey(),
+    getMatchSnapshot: (options) => requireElectronAPI().liveAdvisor.getMatchSnapshot(options),
+    analyze: (options) => requireElectronAPI().liveAdvisor.analyze(options),
+  },
   events: {
     on: (...args) => requireElectronAPI().events.on(...args),
     once: (...args) => requireElectronAPI().events.once(...args),
