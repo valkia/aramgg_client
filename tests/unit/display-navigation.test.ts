@@ -9,7 +9,7 @@ import { Select } from '../../src/renderer/components/ui/select/index.js'
 import { messages } from '../../src/renderer/i18n/messages.ts'
 
 const mocks = vi.hoisted(() => ({
-  query: vi.fn(), rankings: vi.fn(), localeSet: vi.fn(), write: vi.fn(),
+  query: vi.fn(), rankings: vi.fn(), localeSet: vi.fn(), write: vi.fn(), quickGuide: vi.fn(), getRecap: vi.fn(), deleteRecap: vi.fn(),
   listeners: new Map<string, Set<(value: any) => void>>(),
 }))
 const emit = (channel: string, value: unknown) => mocks.listeners.get(channel)?.forEach(listener => listener(value))
@@ -31,6 +31,8 @@ vi.mock('../../src/renderer/native/electron-api.ts', () => ({
     appInfo: { getVersionInfo: async () => ({ success: true, data: { currentVersion: '0.2.17', dataVersion: 'fixture', locale: 'zh-CN' } }) },
     appUpdate: { getState: async () => ({ success: true, data: { phase: 'disabled' } }) },
     postGameShare: { getLatest: async () => ({ success: true, data: null }) },
+    diagnostics: { testShowQuickGuide: mocks.quickGuide },
+    liveAdvisor: { getRecap: mocks.getRecap, deleteRecap: mocks.deleteRecap, getKeyStatus: async () => ({ success: false }) },
     analytics: { track: vi.fn() }, store: { get: async () => false, set: mocks.write },
   },
 }))
@@ -56,7 +58,7 @@ beforeEach(() => {
   } })
   i18n = createI18n({ legacy: false, locale: 'zh-CN', messages })
 })
-afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
+afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers(); vi.unstubAllGlobals() })
 function render() {
   wrapper = mount(Display, { attachTo: document.body, global: {
     plugins: [i18n], stubs: { FeedbackWidget: true, PostGameShareModal: true },
@@ -140,6 +142,52 @@ describe('main window sections', () => {
       expect(view.get('[role="status"]').text()).toContain('游戏进行中')
     }
     expect(mocks.listeners.get('lcu-connection-changed')?.size).toBe(1)
+  })
+
+  it('opens both developer previews and keeps the sample recap separate from the saved recap', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getRecap: mocks.getRecap } })
+    mocks.getRecap.mockResolvedValueOnce(null)
+    mocks.quickGuide.mockResolvedValueOnce({ success: true })
+    const view = render()
+    await flushPromises()
+    const recap = view.get('[data-testid="last-match-recap"]')
+    expect(recap.get('summary').text()).toContain('最近一局复盘')
+    expect(recap.text()).toContain('暂无已采集的对局')
+
+    const tools = view.get<HTMLDetailsElement>('details.dev-tools')
+    tools.element.open = true
+    const buttons = tools.findAll('button')
+    await buttons.find(button => button.text().includes('测试局内速查'))!.trigger('click')
+    await flushPromises()
+    expect(mocks.quickGuide).toHaveBeenCalledOnce()
+    expect(view.text()).toContain('局内速查预览已打开')
+
+    const previewButton = tools.get('[aria-controls="post-game-recap-preview"]')
+    await previewButton.trigger('click')
+    const preview = tools.get<HTMLDetailsElement>('[data-testid="recap-preview"]')
+    expect(preview.element.open).toBe(true)
+    expect(preview.text()).toContain('赛后复盘预览')
+    expect(preview.text()).toContain('12 击杀')
+    expect(preview.text()).toContain('实际选择 反冲')
+    expect(preview.text()).toContain('击杀差 -1')
+    expect(recap.text()).toContain('暂无已采集的对局')
+    expect(mocks.getRecap).toHaveBeenCalledOnce()
+    expect(mocks.write).not.toHaveBeenCalled()
+
+    await previewButton.trigger('click')
+    expect(tools.find('[data-testid="recap-preview"]').exists()).toBe(false)
+
+    const endedAt = 1796820000000
+    emit('live-advisor-recap-ready', {
+      endedAt, championId: 119, championName: 'Test hero', outcome: 'victory', durationSeconds: 912,
+      kills: 4, deaths: 8, assists: 16, itemIds: [], augments: [], timeline: [], lastAdvice: null, decisions: [],
+    })
+    await flushPromises()
+    mocks.deleteRecap.mockResolvedValueOnce({ success: true })
+    await recap.get('button').trigger('click')
+    await flushPromises()
+    expect(mocks.deleteRecap).toHaveBeenCalledWith(endedAt)
+    expect(recap.text()).toContain('暂无已采集的对局')
   })
 
   it('refreshes the hidden history on game completion while keeping the selected section and champion search', async () => {

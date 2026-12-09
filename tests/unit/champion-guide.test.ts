@@ -40,6 +40,24 @@ describe('current champion guide', () => {
       expect(m.hide).toHaveBeenCalledOnce()
     } finally { vi.useRealTimers() }
   })
+  it('uses the same quick window and timeout for a developer preview without a live match', async () => {
+    vi.useFakeTimers()
+    try {
+      m.state.phase = 'None'
+      m.state.selectedChampionId = null
+      m.showDetails = false
+      expect(await showCurrentChampionGuide('quick')).toMatchObject({ success: false })
+      expect(await showCurrentChampionGuide('quick-preview')).toMatchObject({ success: true })
+      expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({
+        championId: 119, presentation: 'quick-guide', dataSource: 'quick-guide-test',
+      }))
+      expect(m.presentation).toHaveBeenCalledWith(true, true)
+      await vi.advanceTimersByTimeAsync(7999)
+      expect(m.hide).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(m.hide).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
   it('does not fall back to the last match hero', async () => {
     m.state.selectedChampionId = null
     expect((await showCurrentChampionGuide()).success).toBe(false)

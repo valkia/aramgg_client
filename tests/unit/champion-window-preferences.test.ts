@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   store: new Map<string, unknown>(),
   handlers: new Map<string, (...args: any[]) => any>(),
+  cursor: { x: 0, y: 0 },
 }))
 
 vi.mock('electron', async () => {
@@ -13,8 +14,12 @@ vi.mock('electron', async () => {
     destroyed = false
     url = ''
     options: any
+    bounds: Electron.Rectangle
     setAlwaysOnTop = vi.fn()
-    setBounds = vi.fn()
+    setBounds = vi.fn((bounds: Electron.Rectangle) => { this.bounds = bounds })
+    getBounds() { return this.bounds }
+    getPosition() { return [this.bounds.x, this.bounds.y] }
+    setPosition = vi.fn((x: number, y: number) => { this.bounds = { ...this.bounds, x, y } })
     focus = vi.fn()
     isMinimized = vi.fn(() => false)
     restore = vi.fn()
@@ -31,7 +36,7 @@ vi.mock('electron', async () => {
       setWindowOpenHandler: vi.fn(),
       openDevTools: vi.fn(),
     })
-    constructor(options: any) { super(); this.options = options }
+    constructor(options: any) { super(); this.options = options; this.bounds = options }
     isDestroyed() { return this.destroyed }
     setClosable(value: boolean) { this.options.closable = value }
     close() {
@@ -47,7 +52,11 @@ vi.mock('electron', async () => {
   return {
     BrowserWindow: Window,
     app: { isPackaged: false, getAppPath: () => '/tmp/isolated-champion-window-test' },
-    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
+    screen: {
+      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      getCursorScreenPoint: () => mocks.cursor,
+    },
   }
 })
 vi.mock('../../src/main/modules/logger.ts', () => ({ default: {
@@ -72,6 +81,7 @@ beforeEach(() => {
   vi.resetModules()
   mocks.store.clear()
   mocks.handlers.clear()
+  mocks.cursor = { x: 0, y: 0 }
 })
 
 async function setup() {
@@ -100,6 +110,37 @@ describe('champion window preferences', () => {
     expect(popup.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 336, height: 540 }))
     expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
     expect(popup.setFocusable).toHaveBeenLastCalledWith(true)
+  })
+
+  it('only gives the quick header mouse input and retains its dragged position', async () => {
+    vi.useFakeTimers()
+    const { manager, popup } = await setup()
+    try {
+      manager.setPopupPresentation(true, true)
+      popup.showInactive()
+      const { x, y } = popup.getBounds()
+      mocks.cursor = { x: x + 20, y: y + 18 }
+      await vi.advanceTimersByTimeAsync(33)
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
+      expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
+      mocks.cursor = { x: x + 20, y: y + 80 }
+      await vi.advanceTimersByTimeAsync(33)
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+
+      mocks.cursor = { x: x + 20, y: y + 18 }
+      manager.setQuickGuideDragging(true)
+      mocks.cursor = { x: x + 140, y: y + 58 }
+      await vi.advanceTimersByTimeAsync(33)
+      expect(popup.setPosition).toHaveBeenLastCalledWith(x + 120, y + 40)
+      manager.setQuickGuideDragging(false)
+      expect(mocks.store.get('windows.quickGuidePosition')).toEqual({ x: x + 120, y: y + 40 })
+      popup.hide()
+      manager.setPopupPresentation(true, true)
+      expect(popup.getBounds()).toMatchObject({ x: x + 120, y: y + 40 })
+    } finally {
+      popup.hide()
+      vi.useRealTimers()
+    }
   })
 
   it('allows the hidden detail window to close when quitting', async () => {

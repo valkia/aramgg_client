@@ -89,7 +89,7 @@ describe('live-advisor diagnostics logging', () => {
       lastResult: {
         success: false,
         httpStatus: 503,
-        errorCode: 'service_unavailable',
+        errorCode: 'advisor_rate_limit_unavailable',
         error: 'advisor_rate_limit_unavailable',
       },
       samplePreset: 'heavy-ap-cc',
@@ -98,6 +98,6 @@ describe('live-advisor diagnostics logging', () => {
     expect(parsed.samplePreset).toBe('heavy-ap-cc')
     expect(parsed.keyStatus.maskedKey).toBe('hx_live_****9999')
     expect(parsed.snapshot.request.enemyChampions).toEqual([127, 32, 99, 63, 134])
-    expect(parsed.lastResult.errorCode).toBe('service_unavailable')
+    expect(parsed.lastResult.errorCode).toBe('advisor_rate_limit_unavailable')
   })
 })

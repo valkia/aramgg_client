@@ -47,7 +47,9 @@ function classifyHttpError(status: number, bodyError: string | null): LiveAdviso
     if (bodyError === 'quota_exceeded') return 'quota_exceeded'
     return 'rate_limited'
   }
-  if (status === 503 || bodyError === 'advisor_rate_limit_unavailable') return 'service_unavailable'
+  if (status === 503) {
+    return bodyError === 'advisor_rate_limit_unavailable' ? 'advisor_rate_limit_unavailable' : 'service_unavailable'
+  }
   if (status >= 400 && status < 500) return 'bad_request'
   return 'upstream_error'
 }

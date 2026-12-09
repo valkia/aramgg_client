@@ -1,6 +1,6 @@
 <template>
   <div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 text-[var(--lol-text)]" :class="{ 'quick-guide': compact }" data-testid="in-game-guide">
-    <header class="flex items-center gap-3 border-b border-[var(--lol-border-soft)] pb-2">
+    <header v-if="!compact" class="flex items-center gap-3 border-b border-[var(--lol-border-soft)] pb-2">
       <img :src="getChampionSquareIconUrl(championId)" :alt="championName" class="h-8 w-8 shrink-0 rounded border border-[var(--lol-border-soft)]" />
       <div class="min-w-0">
         <h2 class="m-0 text-base font-bold text-[var(--lol-gold-2)]">{{ championName || t('augment.championFallback', { id: championId }) }}</h2>
@@ -19,7 +19,7 @@
         </div>
         <p v-else class="m-0 text-xs text-[var(--lol-muted)]">{{ t('augment.noBuilds') }}</p>
       </section>
-      <section v-if="later.length">
+      <section v-if="!compact && later.length">
         <h3 class="mb-2 mt-0 text-xs font-bold text-[var(--lol-gold-2)]">{{ t('augment.laterItems') }}</h3>
         <div class="grid grid-cols-3 gap-2">
           <div v-for="id in later" :key="id" class="flex min-w-0 items-center gap-1">
@@ -33,12 +33,12 @@
           <h3 class="m-0 font-bold text-[var(--lol-gold-2)]">{{ t('augment.skillOrder') }}</h3>
           <strong>{{ priority }}</strong>
         </div>
-        <div class="flex items-center gap-1">
+        <div v-if="!compact" class="flex items-center gap-1">
           <span class="mr-1 text-[11px] text-[var(--lol-muted)]">{{ t('inGameGuide.firstLevels') }}</span>
           <span v-for="(skill, index) in skills.slice(0, 6)" :key="index" class="flex h-6 w-6 items-center justify-center rounded bg-white/10 text-xs font-bold">{{ getSkillKey(skill) }}</span>
         </div>
       </section>
-      <section class="min-h-0">
+      <section v-if="!compact" class="min-h-0">
         <h3 class="mb-2 mt-0 text-xs font-bold text-[var(--lol-gold-2)]">{{ t('inGameGuide.augments') }}</h3>
         <div v-for="group in groups" :key="group.rarity" class="mb-2 flex items-start gap-2 text-[11px] leading-4">
           <span class="w-14 shrink-0 text-[var(--lol-muted)]">{{ t(`augment.rarities.${group.label}`) }}</span>
@@ -89,20 +89,19 @@ const groups = computed(() => [{ rarity: 'kSilver', label: 'silver' }, { rarity:
 
 <style scoped>
 .quick-guide {
-  gap: 5px;
-  padding: 8px;
-  color: #fff4df;
-  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(20, 28, 35, 0.95);
+  color: #eaf0f3;
 }
 
-.quick-guide :is(header, section) {
-  padding: 6px 8px;
-  border-radius: 6px;
-  border-color: transparent;
-  background: rgba(7, 13, 20, 0.42);
+.quick-guide h3 {
+  color: #a2b2bc;
 }
 
-.quick-guide :is(header, section, p) {
-  color: inherit;
+.quick-guide section {
+  padding: 0;
+  border: 0;
 }
 </style>

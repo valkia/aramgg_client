@@ -25,6 +25,7 @@ import {
     getMainWindow,
     getPopupWindow,
     raiseOverlayWindow,
+    setQuickGuideDragging,
 } from './window-manager.ts'
 import logger from './logger.ts'
 import { markRendererReady } from './renderer-ready.ts'
@@ -427,6 +428,10 @@ export function registerIpcHandlers(isDev: boolean): void {
         })
     })
 
+    ipcMain.on('quick-guide-drag', (event, active: unknown) => {
+        if (event.sender === getPopupWindow()?.webContents && typeof active === 'boolean') setQuickGuideDragging(active)
+    })
+
     ipcMain.on('hide-popup', async (_event, reason = 'renderer') => {
         suppressManualAugmentOverlayReshow(reason, 'hide-popup')
         const popupWindow = getPopupWindow()
@@ -550,6 +555,8 @@ export function registerIpcHandlers(isDev: boolean): void {
             return { success: false, error: getErrorMessage(error) }
         }
     })
+
+    ipcMain.handle('test-show-quick-guide', () => showCurrentChampionGuide('quick-preview'))
 
     ipcMain.handle('test-show-random-popup', async () => {
         const startedAt = Date.now()

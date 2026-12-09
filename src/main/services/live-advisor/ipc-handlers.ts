@@ -1,5 +1,5 @@
 import type { LiveAdvisorAnalyzeOptions } from '../../../shared/live-advisor-types.ts'
-import { notifyAllWindows } from '../../modules/window-manager.ts'
+import { getMainWindow, notifyAllWindows } from '../../modules/window-manager.ts'
 import { trustedIpcMain as ipcMain } from '../../security/trusted-ipc.ts'
 import {
   clearLiveAdvisorApiKey,
@@ -7,12 +7,14 @@ import {
   getLiveAdvisorKeyStatus,
   setLiveAdvisorApiKey,
 } from './service.ts'
-import { analyzeLiveAdvisorManually, getLiveAdvisorRecap, getLiveAdvisorSession } from './session.ts'
+import { analyzeLiveAdvisorManually, deleteLiveAdvisorRecap, getLiveAdvisorRecap, getLiveAdvisorSession } from './session.ts'
 
 export function registerLiveAdvisorIpcHandlers(): void {
   ipcMain.handle('live-advisor-get-key-status', () => getLiveAdvisorKeyStatus())
   ipcMain.handle('live-advisor-get-session', () => getLiveAdvisorSession())
   ipcMain.handle('live-advisor-get-recap', () => getLiveAdvisorRecap())
+  ipcMain.handle('live-advisor-delete-recap', (event, endedAt: unknown) =>
+    event.sender === getMainWindow()?.webContents ? deleteLiveAdvisorRecap(endedAt) : { success: false })
 
   ipcMain.handle('live-advisor-set-api-key', (_event, apiKey: unknown) => {
     const result = setLiveAdvisorApiKey(apiKey)

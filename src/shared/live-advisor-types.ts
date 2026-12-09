@@ -93,6 +93,16 @@ export interface LiveAdvisorSessionUpdate {
   result: LiveAdvisorAnalyzeResult | null
 }
 
+export interface LiveAdvisorRecapDecision {
+  trigger: 'death' | 'augments' | 'manual'
+  gameTimeSeconds: number | null
+  gold: number | null
+  killsDiff: number | null
+  item: { name: string; reason: string | null } | null
+  augment: { name: string; reason: string | null } | null
+  pickedAugmentId: number | null
+}
+
 export interface LiveAdvisorRecap {
   championId: number
   championName: string | null
@@ -106,6 +116,7 @@ export interface LiveAdvisorRecap {
   augments: { id: number; name: string | null }[]
   timeline: { trigger: Exclude<LiveAdvisorTrigger, 'manual'>; gameTimeSeconds: number; candidateCount: number }[]
   lastAdvice: { item: string | null; augment: string | null } | null
+  decisions?: LiveAdvisorRecapDecision[]
 }
 
 export interface LiveAdvisorQuotaInfo {
@@ -241,6 +252,7 @@ export type LiveAdvisorErrorCode =
   | 'analysis_in_progress'
   | 'quota_exceeded'
   | 'rate_limited'
+  | 'advisor_rate_limit_unavailable'
   | 'service_unavailable'
   | 'bad_request'
   | 'network_error'

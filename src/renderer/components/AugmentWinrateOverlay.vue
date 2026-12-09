@@ -5,7 +5,9 @@
       class="augment-overlay"
       :class="{ 'side-panel-mode': isSidePanel, 'in-game-guide-mode': inGameGuide, 'passive-guide-mode': isPassiveGuide }"
     >
-      <header v-if="!isPassiveGuide" class="insight-titlebar">
+      <QuickGuideHeader v-if="isPassiveGuide" :champion-id="Number(championId) || null" :champion-name="championName"
+        @close="closeOverlay('quick-guide')" />
+      <header v-else class="insight-titlebar">
         <h1>{{ isSidePanel ? t('augment.recommendation') : t('augment.championDetails') }}</h1>
         <div class="window-controls">
           <button v-if="isSidePanel" class="window-control" type="button" :aria-label="t('common.minimize')" @click="closeOverlay('manual')">
@@ -17,8 +19,17 @@
         </div>
       </header>
 
+      <div v-if="isPassiveGuide" class="flex min-h-0 flex-col gap-1.5 pt-1.5">
+        <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview"
+          :champion-id="Number(championId) || null" :local-augments="displayAugments" />
+        <InGameGuide v-if="championId" compact
+          :champion-id="Number(championId)" :champion-name="championName"
+          :route="buildRoutes[0]" :loading="loading || championDataLoading"
+          :item-name="getItemName" :item-icon="getItemIconUrl" />
+      </div>
+
       <!-- 加载状态 -->
-      <div v-if="loading && !contentVisible" class="loading-state">
+      <div v-else-if="loading && !contentVisible" class="loading-state">
         <div class="spinner"></div>
         <p>{{ t('augment.loadingChampion') }}</p>
       </div>
@@ -29,7 +40,7 @@
       </div>
 
       <div v-else-if="inGameGuide && contentVisible" class="flex min-h-0 flex-1 flex-col">
-        <div v-if="!isPassiveGuide" class="tabs-list in-game-tabs">
+        <div class="tabs-list in-game-tabs">
           <button
             v-for="tab in inGameTabs" :key="tab.key" type="button" class="tab-btn"
             :class="{ active: inGameTab === tab.key }" :aria-pressed="inGameTab === tab.key"
@@ -38,13 +49,13 @@
             <span class="tab-text">{{ tab.label }}</span>
           </button>
         </div>
-        <div class="flex min-h-0 flex-1 flex-col" :class="{ 'overflow-y-auto': !isPassiveGuide }">
-          <LiveAdvisorPanel v-if="!isPassiveGuide && inGameTab === 'advisor'"
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <LiveAdvisorPanel v-if="inGameTab === 'advisor'"
             class="px-4 py-3" :champion-id="Number(championId) || null" :local-augments="displayAugments" />
           <InGameGuide v-else
             :champion-id="Number(championId)" :champion-name="championName"
             :route="buildRoutes[0]" :augments="displayAugments" :loading="championDataLoading"
-            :item-name="getItemName" :item-icon="getItemIconUrl" :held-tab="isTabGuide" :compact="isPassiveGuide" />
+            :item-name="getItemName" :item-icon="getItemIconUrl" />
         </div>
       </div>
 
@@ -547,6 +558,7 @@ import { useAugmentTooltip } from '../composables/use-augment-tooltip.ts'
 import AramBenchRecommendation from './AramBenchRecommendation.vue'
 import PatchTrendsPanel from './PatchTrendsPanel.vue'
 import LiveAdvisorPanel from './LiveAdvisorPanel.vue'
+import QuickGuideHeader from './live-advisor/QuickGuideHeader.vue'
 import InGameGuide from './InGameGuide.vue'
 import { useI18n } from 'vue-i18n'
 
@@ -562,6 +574,7 @@ const { t } = useI18n()
 const DEFAULT_ACTIVE_TAB = 'augments'
 const visible = ref(false)
 const presentation = ref('full')
+const isQuickGuidePreview = ref(false)
 const inGameGuide = computed(() => presentation.value !== 'full')
 const isTabGuide = computed(() => presentation.value === 'tab-guide')
 const isPassiveGuide = computed(() => isTabGuide.value || presentation.value === 'quick-guide')
@@ -1033,6 +1046,7 @@ const showOverlay = async (data) => {
     inGameTab.value = 'guide'
   }
   presentation.value = nextPresentation
+  isQuickGuidePreview.value = data?.dataSource === 'quick-guide-test'
   if (data && !data.pending && !data.error) {
     lastOverlayPayload = data
   }
@@ -1490,11 +1504,13 @@ defineExpose({
   background: transparent;
   border: 0;
   box-shadow: none;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
 .overlay-fade-enter-active,
 .overlay-fade-leave-active {
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .overlay-fade-enter-from,

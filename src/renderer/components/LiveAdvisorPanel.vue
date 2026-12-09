@@ -1,5 +1,36 @@
 <template>
-  <div class="flex flex-col gap-3 text-[var(--lol-text)]">
+  <section v-if="compact" data-testid="quick-live-advice"
+    class="rounded-[10px] bg-[#141c23]/95 px-3 py-2.5 text-[11px] leading-4 text-[#eaf0f3]">
+    <div class="flex items-center justify-between gap-2">
+      <h3 class="m-0 font-semibold text-[#a6e1d6]">{{ t('liveAdvisor.tabLabel') }}</h3>
+      <span class="text-[#a2b2bc]">{{ compactStatus }}</span>
+    </div>
+    <div v-if="compactItem" class="mt-2 flex items-center gap-2">
+      <img :src="getItemIconUrl(compactItem.id)" alt="" class="h-7 w-7 shrink-0 rounded-md outline outline-1 outline-white/10" />
+      <div class="min-w-0">
+        <div class="flex flex-wrap gap-x-2">
+          <span class="text-[#a2b2bc]">{{ t('liveAdvisor.quick.nextItem') }}</span>
+          <strong>{{ compactItem.name }}</strong>
+        </div>
+        <p v-if="compactItem.reason" class="m-0 line-clamp-2 text-[#c0cdd4]">{{ compactItem.reason }}</p>
+      </div>
+    </div>
+    <div v-if="compactAugments.length" class="mt-2">
+      <div class="mb-1 flex items-center justify-between gap-2 text-[#a2b2bc]">
+        <span>{{ t('liveAdvisor.quick.augments') }}</span>
+        <span v-if="!showLiveAugmentAdvice && !preview">{{ t('liveAdvisor.quick.localWinRate') }}</span>
+      </div>
+      <ol class="m-0 list-none space-y-0.5 p-0">
+        <li v-for="(choice, index) in compactAugments" :key="choice.id"
+          class="flex items-baseline justify-between gap-2 px-1.5 py-0.5"
+          :class="{ 'rounded bg-[#a6e1d6]/10 font-semibold text-[#d8f2ec]': index === 0 }">
+          <span class="min-w-0 truncate">{{ choice.name }}</span>
+          <span v-if="choice.winRate" class="shrink-0 tabular-nums text-[#a6e1d6]">{{ choice.winRate }}</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+  <div v-else class="flex flex-col gap-3 text-[var(--lol-text)]">
     <section
       v-if="keyChecked && !keyStatus.configured"
       class="rounded border border-[var(--lol-border-soft)] bg-[#07111a]/75 p-3"
@@ -65,13 +96,15 @@ import type {
   LiveAdvisorTrigger,
 } from '../../shared/live-advisor-types.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
+import { getItemIconUrl } from '../service/cdn'
+import { formatPercent } from '../service/overlay-formatters.ts'
 import { buildSafeDiagnosticReport } from './live-advisor/diagnostic-copy.ts'
 import LiveAdvisorControls from './live-advisor/LiveAdvisorControls.vue'
 import LiveAdvisorLocalCandidates from './live-advisor/LiveAdvisorLocalCandidates.vue'
 import LiveAdvisorResult from './live-advisor/LiveAdvisorResult.vue'
 
 type LocalAugment = { id?: number | string; augmentId?: number | string; name?: string; iconPath?: string; winRate?: number | null }
-const props = defineProps<{ championId?: number | null; localAugments?: LocalAugment[] }>()
+const props = defineProps<{ championId?: number | null; localAugments?: LocalAugment[]; compact?: boolean; preview?: boolean }>()
 const { t, locale } = useI18n()
 
 const keyChecked = ref(false)
@@ -117,6 +150,34 @@ const hasStaleAugmentAdvice = computed(() =>
   !showLiveAugmentAdvice.value,
 )
 
+const compactStatus = computed(() => {
+  if (props.preview) return t('liveAdvisor.quick.preview')
+  if (analyzing.value) return t('liveAdvisor.analyzing')
+  if (!keyStatus.value.configured) return t('liveAdvisor.quick.noKey')
+  if (errorMessage.value) return t('liveAdvisor.quick.unavailable')
+  const seconds = adviceSnapshot.value?.summary.gameTimeSeconds
+  if (seconds != null) return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  return t('liveAdvisor.quick.waiting')
+})
+const compactItem = computed(() => {
+  if (props.preview) return { id: 3031, name: t('liveAdvisor.preview.item'), reason: t('liveAdvisor.preview.itemReason') }
+  const item = advice.value?.itemRecommendation?.nextItems[0]
+  return item ? { id: item.id, name: item.name, reason: item.reasons?.[0] } : null
+})
+const compactAugments = computed(() => {
+  if (props.preview) return [
+    { id: 3075, name: t('liveAdvisor.preview.augment'), winRate: null },
+  ]
+  if (showLiveAugmentAdvice.value) {
+    return (advice.value?.augmentRecommendation?.candidates ?? []).filter(choice => choice.found).slice(0, 3)
+      .map(choice => ({ id: choice.id, name: choice.name, winRate: null }))
+  }
+  return localCandidates.value.slice(0, 3).map(({ id, row }) => ({
+    id, name: row?.name ?? t('matchHistory.augmentFallback', { id }),
+    winRate: row?.winRate == null ? null : formatPercent(row.winRate),
+  }))
+})
+
 function formatError(code?: LiveAdvisorErrorCode, retryAfter?: number | null, fallback?: string): string {
   if (code === 'rate_limited') return t('liveAdvisor.errors.rate_limited', { seconds: retryAfter ?? 30 })
   if (code) return t(`liveAdvisor.errors.${code}`)
@@ -131,7 +192,7 @@ async function loadInitialState() {
   const statusRes = await electronAPI.liveAdvisor.getKeyStatus()
   if (!keyChecked.value && statusRes.success && statusRes.data) keyStatus.value = statusRes.data
   keyChecked.value = true
-  if (!snapshot.value) await refreshSnapshot()
+  if (!props.compact && !snapshot.value) await refreshSnapshot()
 }
 
 function updateSnapshot(next: LiveAdvisorMatchSnapshot | null | undefined) {
@@ -261,12 +322,12 @@ watch(
     adviceSnapshot.value = null
     lastResult.value = null
     errorMessage.value = ''
-    void refreshSnapshot()
+    if (!props.compact) void refreshSnapshot()
   },
 )
 
 onMounted(() => {
-  if (!hasLiveAdvisorApi()) return
+  if (props.preview || !hasLiveAdvisorApi()) return
   unsubscribe.push(electronAPI.events.on('live-advisor-key-status-changed', (status) => {
     keyStatus.value = status
     keyChecked.value = true

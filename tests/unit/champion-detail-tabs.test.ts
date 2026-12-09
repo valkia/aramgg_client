@@ -10,10 +10,11 @@ import { buildChampionPatchEvidence } from '../../src/main/services/patch-eviden
 import type { SupportedDataLocale } from '../../src/shared/ipc-contract.ts'
 import type { LiveAdvisorKeyStatus, LiveAdvisorKeyStatusResult } from '../../src/shared/live-advisor-types.ts'
 
-const { loadChampionData, handlers, getLocale, liveAdvisor } = vi.hoisted(() => ({
+const { loadChampionData, handlers, getLocale, liveAdvisor, windows } = vi.hoisted(() => ({
   loadChampionData: vi.fn(),
   getLocale: vi.fn(),
   liveAdvisor: { getKeyStatus: vi.fn(), getMatchSnapshot: vi.fn(), getSession: vi.fn(), analyze: vi.fn() },
+  windows: { hidePopup: vi.fn(), setQuickGuideDragging: vi.fn() },
   handlers: new Map<string, (data: unknown) => void>(),
 }))
 vi.mock('../../src/renderer/native/electron-api.ts', () => ({
@@ -28,6 +29,7 @@ vi.mock('../../src/renderer/native/electron-api.ts', () => ({
     } },
     winrate: { loadChampionData },
     liveAdvisor,
+    windows,
   },
 }))
 
@@ -170,8 +172,62 @@ describe('champion detail tabs', () => {
     await flushPromises()
     expect(view.get('[data-testid="in-game-guide"]').exists()).toBe(true)
     expect(view.find('.in-game-tabs').exists()).toBe(false)
-    expect(view.findComponent(LiveAdvisorPanel).exists()).toBe(false)
-    expect(handlers.has('live-advisor-key-status-changed')).toBe(false)
+    expect(view.get('[data-testid="quick-live-advice"]').text()).toContain('实时决策')
+    expect(handlers.has('live-advisor-key-status-changed')).toBe(true)
+  })
+
+  it('shows online advice beside the build and replaces stale choices with the current local candidates', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor })
+    liveAdvisor.getKeyStatus.mockResolvedValue({ success: false })
+    const { view } = await render()
+    handlers.get('for-popup')!({ championId: 103, presentation: 'quick-guide' })
+    await flushPromises()
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, summary: { myChampionId: 103, gameTimeSeconds: 95 },
+      request: { candidateAugments: [1001, 1003, 1004] },
+    }
+    const update = handlers.get('live-advisor-session-changed')!
+    update({
+      revision: 1, snapshot, analyzing: false, trigger: 'augments',
+      result: { success: true, snapshot, data: {
+        itemRecommendation: { nextItems: [{ id: 3031, name: 'Advice item', reasons: ['Item reason'] }] },
+        augmentRecommendation: { candidates: [{ found: true, id: 1003, name: 'Advice augment' }] },
+      } },
+    })
+    await flushPromises()
+    const compact = view.get('[data-testid="quick-live-advice"]')
+    expect(compact.text()).toContain('Advice item')
+    expect(compact.text()).toContain('Advice augment')
+    expect(view.get('[data-testid="in-game-guide"]').exists()).toBe(true)
+    update({ revision: 2, snapshot: { ...snapshot, capturedAt: 101, request: { candidateAugments: [1002] } } })
+    await flushPromises()
+    expect(compact.text()).toContain('Advice item')
+    expect(compact.text()).toContain('zh-CN augment')
+    expect(compact.text()).not.toContain('Advice augment')
+    expect(liveAdvisor.analyze).not.toHaveBeenCalled()
+  })
+
+  it('allows a long press on the quick header and closes the overlay from the header button', async () => {
+    const { view } = await render()
+    handlers.get('for-popup')!({ championId: 103, presentation: 'quick-guide', dataSource: 'quick-guide-test' })
+    await flushPromises()
+    expect(view.get('[data-testid="quick-live-advice"]').text()).toContain('示例')
+    const handle = view.get<HTMLElement>('[title="长按标题栏拖动"]')
+    handle.element.setPointerCapture = vi.fn()
+    vi.useFakeTimers()
+    try {
+      await handle.trigger('pointerdown', { button: 0, pointerId: 1 })
+      await vi.advanceTimersByTimeAsync(279)
+      expect(windows.setQuickGuideDragging).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(windows.setQuickGuideDragging).toHaveBeenCalledWith(true)
+      await handle.trigger('pointerup', { button: 0, pointerId: 1 })
+      expect(windows.setQuickGuideDragging).toHaveBeenLastCalledWith(false)
+      await view.get('button[aria-label="关闭"]').trigger('click')
+      expect(windows.hidePopup).toHaveBeenCalledWith('quick-guide')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows local candidates as soon as an in-game snapshot arrives', async () => {

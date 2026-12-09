@@ -382,5 +382,33 @@ describe('advisor-client', () => {
       fetchImpl: unauthFetch as unknown as typeof globalThis.fetch,
     })
     expect(unauthRes.errorCode).toBe('invalid_api_key')
+
+    const limiterUnavailable = await requestLiveMatchAdvice({
+      apiOrigin: 'https://data.dtodo.cn',
+      apiKey: 'hx_live_test_key_123456',
+      locale: 'zh-CN',
+      requestBody: snapshot.request,
+      snapshot,
+      fetchImpl: async () => Response.json({ error: 'advisor_rate_limit_unavailable' }, {
+        status: 503,
+        headers: { 'retry-after': '5' },
+      }),
+    })
+    expect(limiterUnavailable).toMatchObject({
+      success: false,
+      httpStatus: 503,
+      errorCode: 'advisor_rate_limit_unavailable',
+      quota: { retryAfterSeconds: 5 },
+    })
+
+    const genericUnavailable = await requestLiveMatchAdvice({
+      apiOrigin: 'https://data.dtodo.cn',
+      apiKey: 'hx_live_test_key_123456',
+      locale: 'zh-CN',
+      requestBody: snapshot.request,
+      snapshot,
+      fetchImpl: async () => new Response('Service unavailable', { status: 503 }),
+    })
+    expect(genericUnavailable.errorCode).toBe('service_unavailable')
   })
 })

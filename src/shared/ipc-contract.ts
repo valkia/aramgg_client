@@ -10,6 +10,7 @@ import type {
 } from './live-advisor-types.ts'
 
 export type Unsubscribe = () => void
+export const QUICK_GUIDE_HEADER_HEIGHT = 44
 
 export type AppStoreKey =
   | 'lastSelectedChampionId'
@@ -21,7 +22,6 @@ export type AppStoreKey =
   | 'augments.showTopOverlay'
   | 'augments.showSidePanel'
   | 'postGameShare.autoShow'
-  | 'liveAdvisor.autoAnalyze'
 
 export type SupportedDataLocale = 'zh-CN' | 'zh-TW' | 'en-US'
 
@@ -493,7 +493,7 @@ export interface ElectronEventMap {
   'match-history-updated': [payload: MatchHistoryUpdatedPayload]
   'live-advisor-key-status-changed': [payload: LiveAdvisorKeyStatus]
   'live-advisor-session-changed': [payload: LiveAdvisorSessionUpdate]
-  'live-advisor-recap-ready': [payload: LiveAdvisorRecap]
+  'live-advisor-recap-ready': [payload: LiveAdvisorRecap | null]
 }
 
 export type ElectronEventChannel = keyof ElectronEventMap
@@ -508,6 +508,7 @@ export interface ElectronAPI {
     ready(): void
     showPopup(data: OverlayPayload): void
     showCurrentChampion(presentation?: 'quick'): Promise<OperationResult>
+    setQuickGuideDragging(active: boolean): void
     getTabGuideStatus(): Promise<TabGuideStatus>
     setTabGuideEnabled(enabled: boolean): Promise<TabGuideStatus>
     hidePopup(reason?: string): void
@@ -589,6 +590,7 @@ export interface ElectronAPI {
     testShowFloating(data: LooseRecord): Promise<OperationResult>
     testShowRandomFloating(): Promise<OperationResult>
     testShowRandomPopup(): Promise<OperationResult>
+    testShowQuickGuide(): Promise<OperationResult>
     testShowBenchRecommendation(): Promise<OperationResult>
     logRendererError(errorData: LooseRecord): Promise<OperationResult>
     logRendererInfo(data: LooseRecord): void
@@ -611,6 +613,7 @@ export interface ElectronAPI {
     getMatchSnapshot(options?: { fallbackChampionId?: number | null }): Promise<LiveAdvisorSnapshotResult>
     getSession(): Promise<LiveAdvisorSessionUpdate>
     getRecap(): Promise<LiveAdvisorRecap | null>
+    deleteRecap(endedAt: number): Promise<OperationResult>
     analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>
   }
   events: {

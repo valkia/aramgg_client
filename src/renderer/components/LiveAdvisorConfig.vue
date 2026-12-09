@@ -90,12 +90,6 @@
       </p>
 
       <p class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.privacyNote') }}</p>
-      <label class="flex min-h-10 cursor-pointer items-center gap-2 rounded border border-[var(--lol-border-soft)] px-2.5 text-xs">
-        <input type="checkbox" class="h-4 w-4 accent-[var(--lol-gold-2)]" :checked="autoAnalyze"
-          :disabled="changingAutoAnalyze || (!status.configured && !autoAnalyze)" @change="setAutoAnalyze">
-        {{ t('liveAdvisor.autoAnalyze') }}
-      </label>
-      <p class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.autoAnalyzeHint') }}</p>
     </div>
   </section>
 </template>
@@ -119,8 +113,6 @@ const status = ref<LiveAdvisorKeyStatus>({
 const apiKeyInput = ref('')
 const saving = ref(false)
 const testing = ref(false)
-const autoAnalyze = ref(false)
-const changingAutoAnalyze = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const statusDescription = computed(() => {
@@ -145,21 +137,6 @@ async function refreshStatus() {
   if (!hasLiveAdvisorApi()) return
   const result = await electronAPI.liveAdvisor.getKeyStatus()
   if (result.success && result.data) status.value = result.data
-}
-
-async function setAutoAnalyze(event: Event) {
-  const checkbox = event.target as HTMLInputElement
-  const enabled = checkbox.checked
-  changingAutoAnalyze.value = true
-  try {
-    await electronAPI.store.set('liveAdvisor.autoAnalyze', enabled)
-    autoAnalyze.value = enabled
-  } catch {
-    checkbox.checked = autoAnalyze.value
-    feedback.value = { type: 'error', message: t('common.unknownError') }
-  } finally {
-    changingAutoAnalyze.value = false
-  }
 }
 
 async function saveKey() {
@@ -229,7 +206,5 @@ function openDeveloperPortal() {
 
 onMounted(() => {
   void refreshStatus()
-  if (hasLiveAdvisorApi()) void electronAPI.store.get<boolean>('liveAdvisor.autoAnalyze')
-    .then(value => { autoAnalyze.value = value === true }).catch(() => {})
 })
 </script>

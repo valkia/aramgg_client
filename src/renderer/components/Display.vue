@@ -271,6 +271,22 @@
                             </span>
                         </button>
 
+                        <button class="test-btn secondary" type="button" @click="testQuickGuide">
+                            <Zap class="icon" />
+                            <span class="button-copy">
+                                <span class="text">{{ t('liveAdvisor.preview.quickGuideButton') }}</span>
+                                <span class="hint">{{ t('liveAdvisor.preview.quickGuideHint') }}</span>
+                            </span>
+                        </button>
+
+                        <button class="test-btn secondary" type="button" :aria-expanded="showRecapPreview"
+                            aria-controls="post-game-recap-preview" @click="showRecapPreview = !showRecapPreview">
+                            <ScrollText class="icon" />
+                            <span class="button-copy">
+                                <span class="text">{{ t('liveAdvisor.preview.recapButton') }}</span>
+                            </span>
+                        </button>
+
                         <button class="test-btn warning" @click="testDatabaseLoad">
                             <Database class="icon" />
                             <span class="button-copy">
@@ -281,6 +297,7 @@
 
                     </div>
 
+                    <LiveAdvisorRecap v-if="showRecapPreview" id="post-game-recap-preview" preview />
                 </section>
                 </details>
 
@@ -455,9 +472,11 @@ import {
     Target,
     Trash2,
     X,
+    Zap,
 } from 'lucide-vue-next'
 
 const testStatus = ref(null)
+const showRecapPreview = ref(false)
 let testStatusTimer = null
 const activeSection = ref('home')
 const { t } = useI18n()
@@ -941,6 +960,16 @@ const testPopupWindow = async () => {
             type: 'success',
             message: formatRandomPreviewMessage(t('display.championPreviewSent'), result),
         }
+    } catch (err) {
+        testStatus.value = { type: 'error', message: t('display.sendingFailedWithReason', { error: err.message }) }
+    }
+}
+
+const testQuickGuide = async () => {
+    try {
+        const result = await electronAPI.diagnostics.testShowQuickGuide()
+        if (!result.success) throw new Error(result.error || t('display.sendingFailed'))
+        testStatus.value = { type: 'success', message: t('liveAdvisor.preview.quickGuideOpened') }
     } catch (err) {
         testStatus.value = { type: 'error', message: t('display.sendingFailedWithReason', { error: err.message }) }
     }

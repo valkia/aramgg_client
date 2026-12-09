@@ -20,6 +20,7 @@ import store from './app-store.ts'
 import {
     fitWindowPositionToWorkArea,
     parseWindowPosition,
+    type WindowPosition,
 } from './window-position.ts'
 import { shouldRaiseOverlayWindow } from './overlay-window-state.ts'
 import { createWindowLoader } from './lazy-window.ts'
@@ -31,7 +32,7 @@ import {
     shouldShowAugmentSidePanel,
     shouldShowAugmentTopOverlay,
 } from './user-preferences.ts'
-import type { GameflowPhase } from '../../shared/ipc-contract.ts'
+import { QUICK_GUIDE_HEADER_HEIGHT, type GameflowPhase } from '../../shared/ipc-contract.ts'
 import { MAX_MATCH_DETAIL_WINDOWS, type OwnedMatchDetailSnapshot } from '../services/match-history/match-detail-snapshots.ts'
 import { getMacCaptureDiagnostics } from './mac-game-capture.ts'
 
@@ -55,9 +56,12 @@ let mainWindow: BrowserWindow | null = null
 let popupWindow: BrowserWindow | null = null
 let popupGameflowPhase: GameflowPhase | null = null
 let popupOpenedManually = false
-// 按住 Tab 打开的局内速查点击穿透；松开、隐藏或阶段变化后恢复。
+// 局内速查正文点击穿透，只有标题栏接收鼠标。
 let popupClickThrough = false
 let popupRequestedVisible = false
+let quickGuidePointerTimer: ReturnType<typeof setInterval> | null = null
+let quickGuideIgnoresMouse = true
+let quickGuideDrag: WindowPosition | null = null
 let floatingWindow: BrowserWindow | null = null
 let augmentSidePanelWindow: BrowserWindow | null = null
 let mainWindowCloseAllowed = false
@@ -71,6 +75,7 @@ const POPUP_WINDOW_SIZE = { width: 360, height: 640 }
 const IN_GAME_WINDOW_SIZE = { width: 336, height: 540 }
 const QUICK_GUIDE_WINDOW_SIZE = { width: 304, height: 432 }
 const POPUP_WINDOW_POSITION_KEY = 'windows.championInsightPosition'
+const QUICK_GUIDE_POSITION_KEY = 'windows.quickGuidePosition'
 const FLOATING_WINDOW_SIZE = { width: 760, height: 170 }
 const AUGMENT_SIDE_PANEL_WINDOW_SIZE = { width: 360, height: 640 }
 const OVERLAY_ALWAYS_ON_TOP_LEVEL = ['win32', 'darwin'].includes(process.platform) ? 'screen-saver' : 'floating'
@@ -121,7 +126,7 @@ function getDisplayForMainWindow() {
 }
 
 function getPopupBounds(): Rectangle {
-    const savedPosition = popupClickThrough ? null : parseWindowPosition(store.get(POPUP_WINDOW_POSITION_KEY))
+    const savedPosition = parseWindowPosition(store.get(popupClickThrough ? QUICK_GUIDE_POSITION_KEY : POPUP_WINDOW_POSITION_KEY))
     const display = savedPosition
         ? screen.getDisplayNearestPoint(savedPosition)
         : getDisplayForMainWindow()
@@ -240,14 +245,71 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
 }
 
 export function getPopupPresentation() {
-    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: popupClickThrough }
+    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: popupClickThrough, dragging: quickGuideDrag !== null }
+}
+
+function cursorOverQuickGuideHeader(cursor: WindowPosition, bounds: Rectangle): boolean {
+    return cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width &&
+        cursor.y >= bounds.y && cursor.y < bounds.y + QUICK_GUIDE_HEADER_HEIGHT
+}
+
+function updateQuickGuidePointer(window: BrowserWindow): void {
+    if (window.isDestroyed() || !window.isVisible() || !popupClickThrough) return
+    const cursor = screen.getCursorScreenPoint()
+    const bounds = window.getBounds()
+    if (quickGuideDrag) {
+        const display = screen.getDisplayNearestPoint(cursor)
+        const position = fitWindowPositionToWorkArea(
+            { x: cursor.x - quickGuideDrag.x, y: cursor.y - quickGuideDrag.y },
+            bounds,
+            display.workArea || display.bounds,
+        )
+        if (position.x !== bounds.x || position.y !== bounds.y) window.setPosition(position.x, position.y)
+    }
+    const ignore = !quickGuideDrag && !cursorOverQuickGuideHeader(cursor, bounds)
+    if (ignore !== quickGuideIgnoresMouse) {
+        quickGuideIgnoresMouse = ignore
+        window.setIgnoreMouseEvents(ignore, { forward: true })
+    }
+}
+
+export function setQuickGuideDragging(active: boolean): void {
+    const window = popupWindow
+    if (!popupClickThrough || !window || window.isDestroyed() || !window.isVisible()) return
+    if (!active && quickGuideDrag) {
+        const [x, y] = window.getPosition()
+        quickGuideDrag = null
+        store.set(QUICK_GUIDE_POSITION_KEY, { x, y })
+        updateQuickGuidePointer(window)
+    } else if (active && !quickGuideDrag) {
+        const cursor = screen.getCursorScreenPoint()
+        const bounds = window.getBounds()
+        if (cursorOverQuickGuideHeader(cursor, bounds)) {
+            quickGuideDrag = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+        }
+    }
+}
+
+function stopQuickGuidePointer(): void {
+    if (quickGuidePointerTimer) clearInterval(quickGuidePointerTimer)
+    quickGuidePointerTimer = null
+    quickGuideDrag = null
+}
+
+function startQuickGuidePointer(window: BrowserWindow): void {
+    if (!popupClickThrough || quickGuidePointerTimer || !window.isVisible()) return
+    quickGuidePointerTimer = setInterval(() => updateQuickGuidePointer(window), 33)
+    quickGuidePointerTimer.unref()
 }
 
 function setPopupClickThrough(clickThrough: boolean): void {
     popupClickThrough = clickThrough
     if (popupWindow && !popupWindow.isDestroyed()) {
+        quickGuideIgnoresMouse = clickThrough
         popupWindow.setIgnoreMouseEvents(clickThrough, { forward: true })
         popupWindow.setFocusable(!clickThrough)
+        if (clickThrough) startQuickGuidePointer(popupWindow)
+        else stopQuickGuidePointer()
     }
 }
 
@@ -704,7 +766,11 @@ export const createPopupWindow = async (
         webPreferences,
     })
     applyPopupWindowPreferences()
-    popupWindow.on('show', () => { popupRequestedVisible = true; applyPopupWindowPreferences() })
+    popupWindow.on('show', () => {
+        popupRequestedVisible = true
+        applyPopupWindowPreferences()
+        if (popupWindow) startQuickGuidePointer(popupWindow)
+    })
     popupWindow.on('hide', () => {
         // macOS may deliver an earlier hide after a new explicit show.
         if (!popupWindow?.isVisible()) {
@@ -726,6 +792,7 @@ export const createPopupWindow = async (
         popupOpenedManually = false
         popupClickThrough = false
         popupRequestedVisible = false
+        stopQuickGuidePointer()
         popupWindow = null
     })
 

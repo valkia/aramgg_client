@@ -76,7 +76,7 @@ vi.mock('../../src/main/services/live-advisor/service.ts', () => ({
   hasLiveAdvisorApiKey: () => true,
 }))
 
-import { getLiveAdvisorSession, setLiveAdvisorGameflow } from '../../src/main/services/live-advisor/session.ts'
+import { analyzeLiveAdvisorManually, getLiveAdvisorSession, setLiveAdvisorGameflow } from '../../src/main/services/live-advisor/session.ts'
 
 describe('live-match-advisor-2026-12-09.json real log replay', () => {
   beforeEach(() => {
@@ -166,17 +166,15 @@ describe('live-match-advisor-2026-12-09.json real log replay', () => {
     expect(getLiveAdvisorSession().snapshot?.summary.myAugmentCount).toBe(1)
   })
 
-  it('retries once on recoverable timeout and records serverTiming + networkOverheadMs in diagnostics', async () => {
+  it('leaves a timeout visible until manual reanalysis and keeps timing in diagnostics', async () => {
     const failedRun = demoLog.clientRuns.find((run) => run.result?.errorCode === 'request_timeout')
     expect(failedRun?.snapshot.myChampionId).toBe(119)
 
-    m.store.set('liveAdvisor.autoAnalyze', true)
     m.clock = failedRun!.snapshot.gameTimeSeconds!
     m.owned = [1007]
     setLiveAdvisorGameflow('InProgress')
     await vi.advanceTimersByTimeAsync(0)
 
-    // 首次候选触发超时，下一次机会自动补发一次并成功
     m.analyze.mockResolvedValueOnce({
       success: false,
       httpStatus: null,
@@ -192,10 +190,12 @@ describe('live-match-advisor-2026-12-09.json real log replay', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(m.analyze).toHaveBeenCalledTimes(1)
 
-    // 下一轮立即自动重试成功
-    await vi.advanceTimersByTimeAsync(2000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(m.analyze).toHaveBeenCalledTimes(1)
+    expect(getLiveAdvisorSession().result?.errorCode).toBe('request_timeout')
+
+    const finalResult = await analyzeLiveAdvisorManually({})
     expect(m.analyze).toHaveBeenCalledTimes(2)
-    const finalResult = getLiveAdvisorSession().result!
     expect(finalResult.success).toBe(true)
 
     const diag = summarizeAnalyzeResultForLog({

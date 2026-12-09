@@ -5,6 +5,7 @@ import { shouldHideChampionInsightOnGameStart, shouldShowChampionDetails } from 
 
 let requestGeneration = 0
 const QUICK_GUIDE_DURATION_MS = 8_000
+const QUICK_GUIDE_SAMPLE_CHAMPION_ID = 119
 let quickGuideTimer: ReturnType<typeof setTimeout> | null = null
 
 function cancelQuickGuideTimer() {
@@ -12,15 +13,27 @@ function cancelQuickGuideTimer() {
     quickGuideTimer = null
 }
 
+function scheduleQuickGuideHide() {
+    quickGuideTimer = setTimeout(() => {
+        const { clickThrough, dragging } = getPopupPresentation()
+        if (dragging) scheduleQuickGuideHide()
+        else if (clickThrough) hideCurrentChampionGuide()
+    }, QUICK_GUIDE_DURATION_MS)
+    quickGuideTimer.unref()
+}
+
 export async function showCurrentChampionGuide(
-    source: 'manual' | 'quick' | 'tab' | 'preference' = 'manual',
+    source: 'manual' | 'quick' | 'tab' | 'preference' | 'quick-preview' = 'manual',
     stillWanted: () => boolean = () => true,
 ): Promise<OperationResult> {
     const request = ++requestGeneration
     const state = getChampionMonitorState()
     const inGame = state.phase === 'GameStart' || state.phase === 'InProgress'
-    const passive = source === 'tab' || source === 'quick'
-    if ((!inGame && (passive || state.phase !== 'ChampSelect')) || !state.selectedChampionId) {
+    const preview = source === 'quick-preview'
+    const quick = source === 'quick' || preview
+    const passive = source === 'tab' || quick
+    const championId = preview ? QUICK_GUIDE_SAMPLE_CHAMPION_ID : state.selectedChampionId
+    if (!championId || (!preview && !inGame && (passive || state.phase !== 'ChampSelect'))) {
         return { success: false, error: 'no-current-champion' }
     }
     const allowed = () => source !== 'preference' || (shouldShowChampionDetails() &&
@@ -35,19 +48,14 @@ export async function showCurrentChampionGuide(
     setPopupPresentation(source !== 'preference', passive)
     applyPopupWindowLayout()
     window.webContents.send('for-popup', {
-        championId: state.selectedChampionId,
+        championId,
         augments: [], benchRecommendation: null, champSelect: false,
         presentation: source === 'tab' ? 'tab-guide' : passive ? 'quick-guide' : inGame ? 'in-game' : 'full',
-        dataSource: 'current-champion', timestamp: Date.now(),
+        dataSource: preview ? 'quick-guide-test' : 'current-champion', timestamp: Date.now(),
     })
     window.showInactive()
     window.moveTop()
-    if (source === 'quick') {
-        quickGuideTimer = setTimeout(() => {
-            if (getPopupPresentation().clickThrough) hideCurrentChampionGuide()
-        }, QUICK_GUIDE_DURATION_MS)
-        quickGuideTimer.unref()
-    }
+    if (quick) scheduleQuickGuideHide()
     return { success: true }
 }
 
