@@ -14,6 +14,11 @@ import logger from '../../modules/logger.ts'
 import { notifyAllWindows } from '../../modules/window-manager.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import type { PostGameSharePosterData } from '../post-game-share.ts'
+import {
+  clearPersistedSessionAugments,
+  loadPersistedSessionAugments,
+  savePersistedSessionAugments,
+} from './helpers/session-augments-store.ts'
 import { readLiveAdvisorPlayer } from './live-snapshot.ts'
 import { analyzeLiveMatch, collectLiveAdvisorSnapshot, hasLiveAdvisorApiKey } from './service.ts'
 
@@ -25,6 +30,7 @@ type Match = {
   player: Player | null
   candidateKey: string
   selectionRequested: boolean
+  selectionRetryUsed: boolean
   deathPending: boolean
   snapshot: LiveAdvisorMatchSnapshot | null
   timeline: LiveAdvisorRecap['timeline']
@@ -35,7 +41,10 @@ type Match = {
 let match: Match | null = null
 let phase: GameflowPhase | null = null
 let timer: ReturnType<typeof setTimeout> | null = null
+let unsubscribeAugmentEvents: (() => void) | null = null
 let analysisInFlight = false
+let pollInFlight = false
+let pollPending = false
 let state: LiveAdvisorSessionUpdate = { revision: 0, snapshot: null, trigger: null, analyzing: false, result: null }
 
 export const getLiveAdvisorSession = () => state
@@ -83,21 +92,39 @@ function finishMatch(current: Match) {
   saveRecap(current)
 }
 
+function detachAugmentEvents() {
+  if (unsubscribeAugmentEvents) {
+    unsubscribeAugmentEvents()
+    unsubscribeAugmentEvents = null
+  }
+}
+
 export function setLiveAdvisorGameflow(next: GameflowPhase) {
   if (next === phase) return
   const wasPlaying = phase === 'InProgress'
   phase = next
   if (timer) clearTimeout(timer)
   timer = null
+  detachAugmentEvents()
   if (wasPlaying && match) finishMatch(match)
-  if (next === 'ChampSelect' || next === 'GameStart') match = null
+  if (next !== 'InProgress' && next !== 'None') {
+    clearPersistedSessionAugments(store)
+  }
+  if (next === 'ChampSelect' || next === 'GameStart') {
+    match = null
+  }
   publish({ snapshot: null, trigger: null, result: null, analyzing: false })
   if (next !== 'InProgress') return
   const current: Match = {
-    player: null, candidateKey: '', selectionRequested: false, deathPending: false,
+    player: null, candidateKey: '', selectionRequested: false, selectionRetryUsed: false, deathPending: false,
     snapshot: null, timeline: [], lastAdvice: null, recap: null,
   }
   match = current
+  if (typeof autoScreenshotService.onLiveAdvisorAugmentChange === 'function') {
+    unsubscribeAugmentEvents = autoScreenshotService.onLiveAdvisorAugmentChange(() => {
+      if (isCurrent(current)) wakePollNow(current)
+    })
+  }
   schedulePoll(current, 0)
 }
 
@@ -105,13 +132,32 @@ function isCurrent(current: Match): boolean {
   return current === match && phase === 'InProgress'
 }
 
-function schedulePoll(current: Match, delay = POLL_MS) {
+function wakePollNow(current: Match) {
   if (!isCurrent(current)) return
+  if (pollInFlight) {
+    pollPending = true
+    return
+  }
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+  schedulePoll(current, 0)
+}
+
+function schedulePoll(current: Match, delay = POLL_MS) {
+  if (!isCurrent(current) || timer) return
   timer = setTimeout(() => {
     timer = null
+    pollInFlight = true
     void poll(current)
       .catch(error => logger.debug('[live-advisor] context poll failed', (error as Error).message))
-      .finally(() => schedulePoll(current))
+      .finally(() => {
+        pollInFlight = false
+        const immediate = pollPending
+        pollPending = false
+        schedulePoll(current, immediate ? 0 : POLL_MS)
+      })
   }, delay)
   timer.unref()
 }
@@ -128,12 +174,34 @@ function recordTriggers(current: Match, player: Player, candidateIds: number[]):
   if (player.isDead === false && current.player?.isDead === true) triggers.push('respawn')
   if (player.isDead === false) current.deathPending = false
   if (candidatesChanged && candidateKey) triggers.push('augments')
-  if (!candidateKey) current.selectionRequested = false
+  if (!candidateKey) {
+    current.selectionRequested = false
+    current.selectionRetryUsed = false
+  }
   current.player = player
   current.candidateKey = candidateKey
   for (const trigger of triggers) current.timeline.push({ trigger, gameTimeSeconds: player.gameTimeSeconds, candidateCount: candidateIds.length })
   current.timeline = current.timeline.slice(-24)
   return { triggers, candidatesChanged }
+}
+
+function syncPersistedAugments(snapshot: LiveAdvisorMatchSnapshot, gameTimeSeconds: number): LiveAdvisorMatchSnapshot {
+  const championId = snapshot.summary.myChampionId
+  const currentOwned = snapshot.request.myAugments ?? []
+  if (currentOwned.length > 0) {
+    savePersistedSessionAugments(store, { championId, gameTimeSeconds, myAugments: currentOwned })
+    return snapshot
+  }
+  const restored = loadPersistedSessionAugments(store, { championId, gameTimeSeconds })
+  if (restored.length === 0) return snapshot
+  if (typeof autoScreenshotService.restoreSessionSelectedAugments === 'function') {
+    autoScreenshotService.restoreSessionSelectedAugments(restored)
+  }
+  return {
+    ...snapshot,
+    request: { ...snapshot.request, myAugments: restored },
+    summary: { ...snapshot.summary, myAugmentCount: restored.length },
+  }
 }
 
 async function poll(current: Match) {
@@ -148,9 +216,10 @@ async function poll(current: Match) {
     (current.deathPending || (candidates.length > 0 && !current.selectionRequested)) && hasLiveAdvisorApiKey()
   const ownedChanged = (current.snapshot?.request.myAugments ?? []).join(',') !== augmentState.myAugments.join(',')
   if (triggers.length || candidatesChanged || ownedChanged || canAnalyze || current.snapshot?.locale !== getDataLocale()) {
-    const snapshot = (await collectLiveAdvisorSnapshot({}, response)).data
+    const rawSnapshot = (await collectLiveAdvisorSnapshot({}, response)).data
     if (!isCurrent(current)) return
-    if (snapshot?.source === 'live-client') {
+    if (rawSnapshot?.source === 'live-client') {
+      const snapshot = syncPersistedAugments(rawSnapshot, player.gameTimeSeconds)
       current.snapshot = snapshot
       publish({ snapshot, trigger: triggers.at(-1) ?? state.trigger })
     } else if (canAnalyze) return
@@ -161,20 +230,31 @@ async function poll(current: Match) {
   if (hasCandidates && !current.selectionRequested) {
     current.selectionRequested = true
     current.deathPending = false
-    void runAnalysis({}, current, snapshot)
+    void runAnalysis({}, current, snapshot, 'augments')
   } else if (current.deathPending) {
     current.deathPending = false
-    void runAnalysis({}, current, snapshot)
+    void runAnalysis({}, current, snapshot, 'death')
   }
 }
 
-async function runAnalysis(options: LiveAdvisorAnalyzeOptions, current: Match | null, snapshot?: LiveAdvisorMatchSnapshot): Promise<LiveAdvisorAnalyzeResult> {
+const RETRYABLE_AUTO_ERRORS = new Set(['request_timeout', 'network_error', 'service_unavailable'])
+
+async function runAnalysis(
+  options: LiveAdvisorAnalyzeOptions,
+  current: Match | null,
+  snapshot?: LiveAdvisorMatchSnapshot,
+  autoKind?: 'augments' | 'death',
+): Promise<LiveAdvisorAnalyzeResult> {
   if (analysisInFlight) return { success: false, errorCode: 'analysis_in_progress' }
   analysisInFlight = true
   if (current && isCurrent(current)) publish({ analyzing: true, result: null, ...(!snapshot ? { trigger: 'manual' } : {}) })
   try {
     const result = await analyzeLiveMatch(options, snapshot)
     if (!current || current !== match) return result
+    if (!result.success && autoKind === 'augments' && result.errorCode && RETRYABLE_AUTO_ERRORS.has(result.errorCode) && !current.selectionRetryUsed) {
+      current.selectionRetryUsed = true
+      current.selectionRequested = false
+    }
     if (result.snapshot?.source === 'live-client') {
       if (result.data) {
         current.lastAdvice = {
@@ -198,7 +278,12 @@ async function runAnalysis(options: LiveAdvisorAnalyzeOptions, current: Match | 
     return result
   } finally {
     analysisInFlight = false
-    if (current && isCurrent(current)) publish({ analyzing: false })
+    if (current && isCurrent(current)) {
+      publish({ analyzing: false })
+      if (current.candidateKey && !current.selectionRequested && store.get('liveAdvisor.autoAnalyze') === true && hasLiveAdvisorApiKey()) {
+        wakePollNow(current)
+      }
+    }
   }
 }
 

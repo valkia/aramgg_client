@@ -254,6 +254,7 @@ export interface LiveAdvisorAnalyzeResult {
   quota?: LiveAdvisorQuotaInfo
   httpStatus?: number
   transport?: 'configured-proxy' | 'environment-settings' | 'system-network' | 'direct' | 'injected'
+  serverTiming?: string | null
   errorCode?: LiveAdvisorErrorCode
   error?: string
 }

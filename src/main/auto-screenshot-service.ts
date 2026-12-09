@@ -208,6 +208,7 @@ class AutoScreenshotService {
                     pickedId,
                     myAugments: this.sessionSelectedAugmentIds,
                 })
+                this._emitLiveAdvisorAugmentChange('selection-completed')
             }
             this.clearAugmentState('tencent-selection-completed')
         }, timing => this._onTencentCandidatesReady(timing))
@@ -265,6 +266,7 @@ class AutoScreenshotService {
         this.lastDetectedAugments = []
         this.lastDetectedAugmentSlotFingerprints = []
         this.sessionSelectedAugmentIds = []
+        this.liveAdvisorListeners = new Set()
         this.lastFullDetectionDiagnosticKey = ''
         this.lastFullDetectionDiagnosticLogAt = 0
         this.manualHiddenAugmentIds = []
@@ -328,7 +330,9 @@ class AutoScreenshotService {
         this.lastDetectedAugmentIds = []
         this.lastDetectedAugments = []
         this.lastDetectedAugmentSlotFingerprints = []
-        this.sessionSelectedAugmentIds = []
+        if (this.gameflowPhase !== 'InProgress') {
+            this.sessionSelectedAugmentIds = []
+        }
         this.lastFullDetectionDiagnosticKey = ''
         this.lastFullDetectionDiagnosticLogAt = 0
         this.manualHiddenAugmentIds = []
@@ -413,6 +417,7 @@ class AutoScreenshotService {
                 })
             }
             this.sessionSelectedAugmentIds = []
+            this._emitLiveAdvisorAugmentChange(`gameflow-${phase}`)
             this._setCaptureMode('idle', `gameflow-${phase}`)
             if (this.lastDetectedAugmentIds.length > 0) {
                 this.clearAugmentState(`gameflow-${phase}`)
@@ -434,6 +439,50 @@ class AutoScreenshotService {
             candidateAugments,
             observedAt: this.lastDetectedAugmentAt || null,
         }
+    }
+
+    onLiveAdvisorAugmentChange(listener: (reason: string) => void) {
+        if (typeof listener !== 'function') return () => {}
+        this.liveAdvisorListeners.add(listener)
+        return () => {
+            this.liveAdvisorListeners.delete(listener)
+        }
+    }
+
+    _emitLiveAdvisorAugmentChange(reason: string) {
+        for (const listener of this.liveAdvisorListeners) {
+            try {
+                listener(reason)
+            } catch (error) {
+                logger.debug('[live-advisor] augment change listener failed', error?.message || String(error))
+            }
+        }
+    }
+
+    restoreSessionSelectedAugments(ids: number[] = []) {
+        const normalized = []
+        const seen = new Set()
+        for (const raw of Array.isArray(ids) ? ids : []) {
+            const id = Number(raw)
+            if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) continue
+            seen.add(id)
+            normalized.push(id)
+            if (normalized.length >= MAX_LIVE_ADVISOR_OWNED_AUGMENTS) break
+        }
+        if (normalized.length === 0) return false
+        const merged = [...normalized]
+        for (const existing of this.sessionSelectedAugmentIds) {
+            if (!seen.has(existing) && merged.length < MAX_LIVE_ADVISOR_OWNED_AUGMENTS) {
+                seen.add(existing)
+                merged.push(existing)
+            }
+        }
+        if (merged.join(',') === this.sessionSelectedAugmentIds.join(',')) return false
+        this.sessionSelectedAugmentIds = merged
+        logger.info('[live-advisor] session selected augments restored', {
+            myAugments: this.sessionSelectedAugmentIds,
+        })
+        return true
     }
 
     _isCurrentAnalysisRun(runId) {
@@ -467,6 +516,7 @@ class AutoScreenshotService {
             ageMs,
         })
         this._notifyAugmentCleared(reason)
+        this._emitLiveAdvisorAugmentChange(reason)
     }
 
     /**
@@ -1544,6 +1594,7 @@ class AutoScreenshotService {
             if (!this._isCurrentAnalysisRun(runId)) {
                 return
             }
+            this._emitLiveAdvisorAugmentChange('candidates-detected')
             // 从store中获取缓存的英雄ID
             const championId = store.get('lastSelectedChampionId')
 

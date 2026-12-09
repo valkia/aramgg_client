@@ -146,6 +146,7 @@ export async function requestLiveMatchAdvice(params: {
     )
 
     const quota = extractAdvisorQuotaHeaders(headers)
+    const serverTiming = headers.get('x-advisor-timing')
 
     if (status < 200 || status >= 300) {
       const errorObj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null
@@ -158,6 +159,7 @@ export async function requestLiveMatchAdvice(params: {
         success: false,
         snapshot: params.snapshot,
         transport,
+        serverTiming,
         quota,
         httpStatus: status,
         errorCode: classifyHttpError(status, bodyError),
@@ -170,6 +172,7 @@ export async function requestLiveMatchAdvice(params: {
         success: false,
         snapshot: params.snapshot,
         transport,
+        serverTiming,
         quota,
         httpStatus: status,
         errorCode: 'upstream_error',
@@ -182,6 +185,7 @@ export async function requestLiveMatchAdvice(params: {
       data: payload as LiveAdvisorResponse,
       snapshot: params.snapshot,
       transport,
+      serverTiming,
       quota,
       httpStatus: status,
     }
