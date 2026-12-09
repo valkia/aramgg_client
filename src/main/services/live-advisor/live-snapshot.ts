@@ -4,8 +4,10 @@ import type {
   LiveAdvisorMatchSnapshot,
   LiveAdvisorPhase,
   LiveAdvisorRequestInput,
+  LiveAdvisorSamplePreset,
   LiveAdvisorSnapshotSource,
 } from '../../../shared/live-advisor-types.ts'
+import { resolveSamplePresetConfig } from './sample-presets.ts'
 
 export interface RosterChampionEntry {
   championId: number; alias?: string; name?: string; nameCN?: string; nameEN?: string; title?: string
@@ -260,13 +262,15 @@ export function buildFallbackMatchSnapshot(params: {
   augmentState?: LiveAdvisorAugmentState
   locale: SupportedDataLocale
   useSampleEnemies?: boolean
+  samplePreset?: LiveAdvisorSamplePreset | null
   now?: number
 }): LiveAdvisorMatchSnapshot {
   const entry = buildChampionLookup(params.roster).byId.get(params.championId) ?? null
   const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], 4)
   const candidateAugments = uniquePositiveInts(params.augmentState?.candidateAugments ?? [], 4)
-  const enemyChampions = params.useSampleEnemies ? [16, 266, 36, 99, 51] : []
-  const allyChampions = params.useSampleEnemies ? [54, 117, 222, 63] : []
+  const preset = params.useSampleEnemies ? resolveSamplePresetConfig(params.samplePreset) : null
+  const enemyChampions = preset ? preset.enemyChampions : []
+  const allyChampions = preset ? preset.allyChampions : []
 
   const request: LiveAdvisorRequestInput = {
     myChampion: params.championId,
@@ -274,7 +278,7 @@ export function buildFallbackMatchSnapshot(params: {
     ...(enemyChampions.length > 0 ? { enemyChampions } : {}),
     ...(myAugments.length > 0 ? { myAugments } : {}),
     ...(candidateAugments.length > 0 ? { candidateAugments } : {}),
-    ...(params.useSampleEnemies ? { gold: 1800, gameState: { gameTimeSeconds: 420, phase: 'mid', advantage: 'even', killsDiff: 0 } } : {}),
+    ...(preset ? { gold: preset.gold, gameState: { gameTimeSeconds: preset.gameTimeSeconds, phase: 'mid', advantage: 'even', killsDiff: 0 } } : {}),
   }
 
   return {
@@ -285,8 +289,8 @@ export function buildFallbackMatchSnapshot(params: {
     summary: {
       myChampionId: params.championId, myChampionName: formatChampionLabel(entry), allyCount: allyChampions.length,
       enemyCount: enemyChampions.length, myItemCount: 0, enemyItemCount: 0, myAugmentCount: myAugments.length,
-      candidateAugmentCount: candidateAugments.length, gold: params.useSampleEnemies ? 1800 : null,
-      gameTimeSeconds: params.useSampleEnemies ? 420 : null, killsDiff: params.useSampleEnemies ? 0 : null,
+      candidateAugmentCount: candidateAugments.length, gold: preset ? preset.gold : null,
+      gameTimeSeconds: preset ? preset.gameTimeSeconds : null, killsDiff: preset ? 0 : null,
     },
   }
 }

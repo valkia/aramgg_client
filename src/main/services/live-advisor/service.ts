@@ -4,6 +4,7 @@ import type {
   LiveAdvisorAnalyzeResult,
   LiveAdvisorKeyStatusResult,
   LiveAdvisorMatchSnapshot,
+  LiveAdvisorSamplePreset,
   LiveAdvisorSnapshotResult,
 } from '../../../shared/live-advisor-types.ts'
 import autoScreenshotService from '../../auto-screenshot-service.ts'
@@ -104,6 +105,7 @@ export function clearLiveAdvisorApiKey(): LiveAdvisorKeyStatusResult {
 export async function collectLiveAdvisorSnapshot(options?: {
   fallbackChampionId?: number | null
   useSampleMatch?: boolean
+  samplePreset?: LiveAdvisorSamplePreset
 }): Promise<LiveAdvisorSnapshotResult> {
   const startedAt = Date.now()
   const locale = getDataLocale()
@@ -178,8 +180,12 @@ export async function collectLiveAdvisorSnapshot(options?: {
       augmentState,
       locale,
       useSampleEnemies: true,
+      samplePreset: options.samplePreset ?? null,
     })
-    logger.info('[live-advisor] sample snapshot built', summarizeSnapshotForLog(snapshot))
+    logger.info('[live-advisor] sample snapshot built', {
+      samplePreset: options.samplePreset ?? 'high-heal',
+      ...summarizeSnapshotForLog(snapshot),
+    })
     return { success: true, data: snapshot }
   }
 
@@ -220,6 +226,7 @@ export async function analyzeLiveMatch(
   const snapshotResult = await collectLiveAdvisorSnapshot({
     fallbackChampionId: options.fallbackChampionId,
     useSampleMatch: options.useSampleMatch,
+    samplePreset: options.samplePreset,
   })
   const snapshot: LiveAdvisorMatchSnapshot | null = snapshotResult.data ?? null
   if (!snapshot) {

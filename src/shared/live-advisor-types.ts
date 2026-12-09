@@ -21,6 +21,7 @@ export type LiveAdvisorPhase = 'early' | 'mid' | 'late'
 export type LiveAdvisorAdvantage = 'ahead' | 'even' | 'behind'
 export type LiveAdvisorMode = 'both' | 'augments' | 'items'
 export type LiveAdvisorSnapshotSource = 'live-client' | 'champ-select' | 'fallback' | 'sample'
+export type LiveAdvisorSamplePreset = 'high-heal' | 'heavy-ap-cc' | 'heavy-shield' | 'heavy-frontline'
 
 export interface LiveAdvisorGameState {
   gameTimeSeconds?: number
@@ -74,6 +75,7 @@ export interface LiveAdvisorSnapshotResult {
 export interface LiveAdvisorAnalyzeOptions {
   fallbackChampionId?: number | null
   useSampleMatch?: boolean
+  samplePreset?: LiveAdvisorSamplePreset
   mode?: LiveAdvisorMode
   maxNextItems?: number
   candidateAugmentsOverride?: number[]
