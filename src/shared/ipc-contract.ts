@@ -2,7 +2,10 @@ import type { ChampionPatchEvidence } from './patch-evidence.ts'
 import type {
   LiveAdvisorAnalyzeOptions,
   LiveAdvisorAnalyzeResult,
+  LiveAdvisorKeyStatus,
   LiveAdvisorKeyStatusResult,
+  LiveAdvisorRecap,
+  LiveAdvisorSessionUpdate,
   LiveAdvisorSnapshotResult,
 } from './live-advisor-types.ts'
 
@@ -18,6 +21,7 @@ export type AppStoreKey =
   | 'augments.showTopOverlay'
   | 'augments.showSidePanel'
   | 'postGameShare.autoShow'
+  | 'liveAdvisor.autoAnalyze'
 
 export type SupportedDataLocale = 'zh-CN' | 'zh-TW' | 'en-US'
 
@@ -427,7 +431,7 @@ export interface TabGuideStatus {
 }
 
 export interface OverlayPayload extends LooseRecord {
-  presentation?: 'in-game' | 'full'
+  presentation?: 'in-game' | 'quick-guide' | 'tab-guide' | 'full'
   championId?: number | null
   championName?: string
   augments?: LooseRecord[]
@@ -487,6 +491,9 @@ export interface ElectronEventMap {
   'app-update-status-changed': [payload: AppUpdateState]
   'locale-changed': [payload: LocaleChangedPayload]
   'match-history-updated': [payload: MatchHistoryUpdatedPayload]
+  'live-advisor-key-status-changed': [payload: LiveAdvisorKeyStatus]
+  'live-advisor-session-changed': [payload: LiveAdvisorSessionUpdate]
+  'live-advisor-recap-ready': [payload: LiveAdvisorRecap]
 }
 
 export type ElectronEventChannel = keyof ElectronEventMap
@@ -500,7 +507,7 @@ export interface ElectronAPI {
   windows: {
     ready(): void
     showPopup(data: OverlayPayload): void
-    showCurrentChampion(): Promise<OperationResult>
+    showCurrentChampion(presentation?: 'quick'): Promise<OperationResult>
     getTabGuideStatus(): Promise<TabGuideStatus>
     setTabGuideEnabled(enabled: boolean): Promise<TabGuideStatus>
     hidePopup(reason?: string): void
@@ -602,6 +609,8 @@ export interface ElectronAPI {
     setApiKey(apiKey: string): Promise<LiveAdvisorKeyStatusResult>
     clearApiKey(): Promise<LiveAdvisorKeyStatusResult>
     getMatchSnapshot(options?: { fallbackChampionId?: number | null }): Promise<LiveAdvisorSnapshotResult>
+    getSession(): Promise<LiveAdvisorSessionUpdate>
+    getRecap(): Promise<LiveAdvisorRecap | null>
     analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>
   }
   events: {

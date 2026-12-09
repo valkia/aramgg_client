@@ -1475,6 +1475,7 @@ export class LCUService {
     try {
       const res = await axios.get('https://127.0.0.1:2999/liveclientdata/allgamedata', {
         httpsAgent: this.httpsAgent,
+        proxy: false,
         validateStatus: (status) => status < 500,
         timeout: 2500,
       })

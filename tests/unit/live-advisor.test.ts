@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import axios from 'axios'
 import {
   LiveAdvisorApiKeyStore,
   maskApiKey,
@@ -144,8 +145,12 @@ describe('buildSnapshotFromLiveClientData', () => {
 
     const snapshot = buildSnapshotFromLiveClientData({
       allGameData,
-      roster: SAMPLE_ROSTER,
-      augmentState: { myAugments: [1058], candidateAugments: [3048, 1001, 2062] },
+      roster: SAMPLE_ROSTER.map(champion => ({ ...champion, championId: String(champion.championId) })),
+      fallbackChampionId: 81,
+      augmentState: {
+        myAugments: [1390, 3051, 2062, 1048, 3075],
+        candidateAugments: [3048, 1001, 1133, 1373],
+      },
       locale: 'zh-CN',
       now: 1700000000000,
     })
@@ -156,8 +161,8 @@ describe('buildSnapshotFromLiveClientData', () => {
       myChampion: 81,
       allyChampions: [54],
       enemyChampions: [16, 266],
-      myAugments: [1058],
-      candidateAugments: [3048, 1001, 2062],
+      myAugments: [1390, 3051, 2062, 1048, 3075],
+      candidateAugments: [3048, 1001, 1133, 1373],
       myItems: [3042, 3158],
       enemyKeyItems: [3075, 3065],
       gold: 1845,
@@ -181,14 +186,102 @@ describe('buildSnapshotFromLiveClientData', () => {
       roster: SAMPLE_ROSTER,
       locale: 'en-US',
       useSampleEnemies: true,
+      augmentState: { myAugments: [1390, 3051, 2062, 1048, 3075], candidateAugments: [] },
     })
     expect(sample.request.myChampion).toBe(81)
     expect(sample.request.enemyChampions?.length).toBe(5)
     expect(sample.summary.myChampionName).toBe('伊泽瑞尔')
+    expect(sample.summary.myAugmentCount).toBe(5)
+    expect(sample.request.myAugments).toEqual([1390, 3051, 2062, 1048, 3075])
   })
 })
 
 describe('advisor-client', () => {
+  it('uses the workspace proxy for HTTPS and bypasses it for local HTTP', async () => {
+    const snapshot = buildFallbackMatchSnapshot({
+      championId: 81, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN',
+    })
+    const params = {
+      apiKey: 'hx_live_test_key_123456', locale: 'zh-CN' as const, requestBody: snapshot.request, snapshot,
+    }
+    vi.stubEnv('ARAMGG_LIVE_ADVISOR_PROXY_URL', 'http://127.0.0.1:7897')
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ status: 401, data: {}, headers: {} })
+    try {
+      const remote = await requestLiveMatchAdvice({ ...params, apiOrigin: 'https://data.dtodo.cn' })
+      const local = await requestLiveMatchAdvice({ ...params, apiOrigin: 'http://127.0.0.1:8788' })
+      expect(remote.transport).toBe('configured-proxy')
+      expect(local.transport).toBe('direct')
+      expect(post.mock.calls.map(([, , options]) => options?.proxy)).toEqual([
+        { protocol: 'http:', host: '127.0.0.1', port: 7897 }, false,
+      ])
+    } finally {
+      post.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('uses the proxy-aware HTTP transport for analysis and does not follow redirects', async () => {
+    const snapshot = buildFallbackMatchSnapshot({
+      championId: 81, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN',
+    })
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({
+      status: 302, data: '', headers: { location: 'https://other.example/advise' },
+    })
+    try {
+      const result = await requestLiveMatchAdvice({
+        apiOrigin: 'https://data.dtodo.cn', apiKey: 'hx_live_test_key_123456', locale: 'zh-CN',
+        requestBody: snapshot.request, snapshot,
+      })
+
+      expect(result).toMatchObject({ success: false, httpStatus: 302 })
+      expect(post).toHaveBeenCalledExactlyOnceWith(
+        'https://data.dtodo.cn/api/v1/zh-CN/advise', JSON.stringify(snapshot.request),
+        expect.objectContaining({ maxRedirects: 0, headers: expect.objectContaining({ authorization: 'Bearer hx_live_test_key_123456' }) }),
+      )
+    } finally {
+      post.mockRestore()
+    }
+  })
+
+  it('reports a timed-out request and performs no automatic retry', async () => {
+    const snapshot = buildFallbackMatchSnapshot({
+      championId: 81, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN',
+    })
+    const fetchImpl = vi.fn<typeof globalThis.fetch>((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+    }))
+
+    const result = await requestLiveMatchAdvice({
+      apiOrigin: 'https://data.dtodo.cn', apiKey: 'hx_live_test_key_123456', locale: 'zh-CN',
+      requestBody: snapshot.request, snapshot, fetchImpl, timeoutMs: 10,
+    })
+
+    expect(result).toMatchObject({ success: false, errorCode: 'request_timeout', error: 'Request timed out after 10ms' })
+    expect(fetchImpl).toHaveBeenCalledOnce()
+  })
+
+  it('accepts an analysis response that takes more than 20 seconds', async () => {
+    const snapshot = buildFallbackMatchSnapshot({
+      championId: 119, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN',
+    })
+    vi.useFakeTimers()
+    try {
+      const fetchImpl = vi.fn<typeof globalThis.fetch>(() => new Promise(resolve => {
+        setTimeout(() => resolve(Response.json({ champion: { id: 119 } })), 27_234)
+      }))
+      const pending = requestLiveMatchAdvice({
+        apiOrigin: 'https://data.dtodo.cn', apiKey: 'hx_live_test_key_123456', locale: 'zh-CN',
+        requestBody: snapshot.request, snapshot, fetchImpl,
+      })
+
+      await vi.advanceTimersByTimeAsync(27_234)
+      expect(await pending).toMatchObject({ success: true, httpStatus: 200, data: { champion: { id: 119 } } })
+      expect(fetchImpl).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('maps client locales and parses quota headers accurately', async () => {
     expect(mapClientLocaleToApiLocale('zh-CN')).toBe('zh-CN')
     expect(mapClientLocaleToApiLocale('zh-TW')).toBe('zh-TW')

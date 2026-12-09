@@ -21,6 +21,10 @@
                 <Button class="toggle-btn toggle-inactive" :disabled="!selectedChampionId || openingGuide" @click="openCurrentGuide">
                     {{ t('monitor.openGuide') }}
                 </Button>
+                <Button v-if="phase === 'InProgress'" class="toggle-btn toggle-inactive"
+                    :disabled="!selectedChampionId || openingGuide" @click="openCurrentGuide('quick')">
+                    {{ t('inGameGuide.title') }}
+                </Button>
                 <Button class="toggle-btn toggle-inactive" v-if="tabStatus.supported" @click="toggleTabGuide()">
                     {{ t(tabStatus.enabled ? 'monitor.disableTab' : 'monitor.enableTab') }}
                 </Button>
@@ -55,11 +59,11 @@ const { t } = useI18n()
 const openingGuide = ref(false)
 const guideMessage = ref('')
 const tabStatus = ref({ supported: false, enabled: false, authorized: false })
-async function openCurrentGuide() {
+async function openCurrentGuide(presentation) {
     openingGuide.value = true
     guideMessage.value = ''
     try {
-        const result = await electronAPI.windows.showCurrentChampion()
+        const result = await electronAPI.windows.showCurrentChampion(presentation === 'quick' ? 'quick' : undefined)
         if (!result.success) guideMessage.value = t('monitor.guideUnavailable')
     } catch { guideMessage.value = t('monitor.guideUnavailable') }
     finally { openingGuide.value = false }
@@ -75,6 +79,7 @@ async function toggleTabGuide(enable = !tabStatus.value.enabled) {
     } catch { guideMessage.value = t('monitor.guideUnavailable') }
 }
 const isMonitoring = ref(false)
+const phase = ref(null)
 const selectedChampionId = ref(null)
 const lastChampionId = ref(null)
 let unsubscribe = null
@@ -84,6 +89,7 @@ let lastRevision = -1
 function applyState(state, currentGeneration) {
     if (!isMonitoring.value || generation !== currentGeneration || state.revision < lastRevision) return
     lastRevision = state.revision
+    phase.value = state.phase
     selectedChampionId.value = state.selectedChampionId
     lastChampionId.value = state.lastChampionId
 }

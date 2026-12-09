@@ -1,5 +1,7 @@
 import type { SupportedDataLocale } from './ipc-contract.ts'
 
+export const MAX_LIVE_ADVISOR_OWNED_AUGMENTS = 5
+
 export type LiveAdvisorStorageMode = 'safeStorage' | 'plain-fallback' | 'none'
 
 export interface LiveAdvisorKeyStatus {
@@ -79,6 +81,31 @@ export interface LiveAdvisorAnalyzeOptions {
   mode?: LiveAdvisorMode
   maxNextItems?: number
   candidateAugmentsOverride?: number[]
+}
+
+export type LiveAdvisorTrigger = 'match-start' | 'death' | 'respawn' | 'augments' | 'manual'
+
+export interface LiveAdvisorSessionUpdate {
+  revision: number
+  snapshot: LiveAdvisorMatchSnapshot | null
+  trigger: LiveAdvisorTrigger | null
+  analyzing: boolean
+  result: LiveAdvisorAnalyzeResult | null
+}
+
+export interface LiveAdvisorRecap {
+  championId: number
+  championName: string | null
+  endedAt: number
+  durationSeconds: number | null
+  outcome: 'victory' | 'defeat' | 'unknown'
+  kills: number | null
+  deaths: number | null
+  assists: number | null
+  itemIds: number[]
+  augments: { id: number; name: string | null }[]
+  timeline: { trigger: Exclude<LiveAdvisorTrigger, 'manual'>; gameTimeSeconds: number; candidateCount: number }[]
+  lastAdvice: { item: string | null; augment: string | null } | null
 }
 
 export interface LiveAdvisorQuotaInfo {
@@ -210,11 +237,14 @@ export type LiveAdvisorErrorCode =
   | 'invalid_api_key_format'
   | 'invalid_api_key'
   | 'missing_champion'
+  | 'live_match_unavailable'
+  | 'analysis_in_progress'
   | 'quota_exceeded'
   | 'rate_limited'
   | 'service_unavailable'
   | 'bad_request'
   | 'network_error'
+  | 'request_timeout'
   | 'upstream_error'
 
 export interface LiveAdvisorAnalyzeResult {
@@ -223,6 +253,7 @@ export interface LiveAdvisorAnalyzeResult {
   snapshot?: LiveAdvisorMatchSnapshot
   quota?: LiveAdvisorQuotaInfo
   httpStatus?: number
+  transport?: 'configured-proxy' | 'environment-settings' | 'system-network' | 'direct' | 'injected'
   errorCode?: LiveAdvisorErrorCode
   error?: string
 }

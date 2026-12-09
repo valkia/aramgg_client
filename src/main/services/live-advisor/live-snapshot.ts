@@ -7,11 +7,14 @@ import type {
   LiveAdvisorSamplePreset,
   LiveAdvisorSnapshotSource,
 } from '../../../shared/live-advisor-types.ts'
+import { MAX_LIVE_ADVISOR_OWNED_AUGMENTS } from '../../../shared/live-advisor-types.ts'
 import { resolveSamplePresetConfig } from './sample-presets.ts'
 
 export interface RosterChampionEntry {
-  championId: number; alias?: string; name?: string; nameCN?: string; nameEN?: string; title?: string
+  championId: number | string; alias?: string; name?: string; nameCN?: string; nameEN?: string; title?: string
 }
+
+type ResolvedChampion = RosterChampionEntry & { championId: number }
 
 export interface LiveAdvisorAugmentState { myAugments: number[]; candidateAugments: number[] }
 
@@ -47,15 +50,16 @@ function uniquePositiveInts(values: unknown[], limit: number): number[] {
 }
 
 function buildChampionLookup(roster: RosterChampionEntry[]) {
-  const byToken = new Map<string, RosterChampionEntry>()
-  const byId = new Map<number, RosterChampionEntry>()
+  const byToken = new Map<string, ResolvedChampion>()
+  const byId = new Map<number, ResolvedChampion>()
   for (const entry of roster) {
     const id = Number(entry.championId)
     if (!Number.isSafeInteger(id) || id <= 0) continue
-    byId.set(id, entry)
+    const champion = { ...entry, championId: id }
+    byId.set(id, champion)
     for (const candidate of [entry.alias, entry.name, entry.nameCN, entry.nameEN, entry.title]) {
       const token = normalizeToken(candidate)
-      if (token && !byToken.has(token)) byToken.set(token, entry)
+      if (token && !byToken.has(token)) byToken.set(token, champion)
     }
   }
   return { byToken, byId }
@@ -64,7 +68,7 @@ function buildChampionLookup(roster: RosterChampionEntry[]) {
 function resolveChampionEntry(
   player: Record<string, unknown>,
   lookup: ReturnType<typeof buildChampionLookup>,
-): RosterChampionEntry | null {
+): ResolvedChampion | null {
   const numericId = Number(player.championId)
   if (Number.isSafeInteger(numericId) && numericId > 0 && lookup.byId.has(numericId)) {
     return lookup.byId.get(numericId) ?? null
@@ -95,6 +99,22 @@ function findLocalPlayerIndex(allPlayers: Record<string, unknown>[], activePlaye
     }
     return false
   })
+}
+
+export function readLiveAdvisorPlayer(data: unknown) {
+  if (!isRecord(data) || !isRecord(data.gameData) || data.gameData.gameMode !== 'KIWI' || !isRecord(data.activePlayer)) return null
+  const players = Array.isArray(data.allPlayers) ? data.allPlayers.filter(isRecord) : []
+  const player = players[findLocalPlayerIndex(players, data.activePlayer)]
+  const time = data.gameData.gameTime
+  if (!player || typeof time !== 'number' || !Number.isFinite(time) || time < 0) return null
+  const score = isRecord(player.scores) ? player.scores : {}
+  const stat = (key: string) => typeof score[key] === 'number' && Number.isSafeInteger(score[key]) && score[key] >= 0 ? score[key] : null
+  return {
+    gameTimeSeconds: Math.floor(time),
+    isDead: typeof player.isDead === 'boolean' ? player.isDead : null,
+    kills: stat('kills'), deaths: stat('deaths'), assists: stat('assists'),
+    itemIds: uniquePositiveInts(extractPlayerItemIds(player), 12),
+  }
 }
 
 function extractPlayerItemIds(player: Record<string, unknown>): number[] {
@@ -212,7 +232,7 @@ export function buildSnapshotWithDiagnostics(params: {
   const enemyKeyItems = uniquePositiveInts(enemyRawItems, 30)
   const allyChampions = uniquePositiveInts(allyIds, 4)
   const enemyChampions = uniquePositiveInts(enemyIds, 5)
-  const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], 4)
+  const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
   const candidateAugments = uniquePositiveInts(params.augmentState?.candidateAugments ?? [], 4)
   const rawGold = Number(activePlayer.currentGold)
   const gold = Number.isFinite(rawGold) && rawGold >= 0 ? Math.floor(rawGold) : null
@@ -266,7 +286,7 @@ export function buildFallbackMatchSnapshot(params: {
   now?: number
 }): LiveAdvisorMatchSnapshot {
   const entry = buildChampionLookup(params.roster).byId.get(params.championId) ?? null
-  const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], 4)
+  const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
   const candidateAugments = uniquePositiveInts(params.augmentState?.candidateAugments ?? [], 4)
   const preset = params.useSampleEnemies ? resolveSamplePresetConfig(params.samplePreset) : null
   const enemyChampions = preset ? preset.enemyChampions : []

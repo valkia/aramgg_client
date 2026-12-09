@@ -29,6 +29,9 @@ const validEvents = new Set<ElectronEventChannel>([
   'app-update-status-changed',
   'locale-changed',
   'match-history-updated',
+  'live-advisor-key-status-changed',
+  'live-advisor-session-changed',
+  'live-advisor-recap-ready',
 ])
 
 function assertValidEvent(channel: string): asserts channel is ElectronEventChannel {
@@ -70,7 +73,7 @@ const electronAPI: ElectronAPI = {
   windows: {
     ready: () => ipcRenderer.send('renderer-ready'),
     showPopup: (data) => ipcRenderer.send('show-popup', data),
-    showCurrentChampion: () => ipcRenderer.invoke('show-current-champion'),
+    showCurrentChampion: (presentation) => ipcRenderer.invoke('show-current-champion', presentation),
     getTabGuideStatus: () => ipcRenderer.invoke('get-tab-guide-status'),
     setTabGuideEnabled: (enabled) => ipcRenderer.invoke('set-tab-guide-enabled', enabled),
     hidePopup: (reason) => ipcRenderer.send('hide-popup', reason),
@@ -179,6 +182,8 @@ const electronAPI: ElectronAPI = {
     setApiKey: (apiKey) => ipcRenderer.invoke('live-advisor-set-api-key', apiKey),
     clearApiKey: () => ipcRenderer.invoke('live-advisor-clear-api-key'),
     getMatchSnapshot: (options) => ipcRenderer.invoke('live-advisor-get-match-snapshot', options),
+    getSession: () => ipcRenderer.invoke('live-advisor-get-session'),
+    getRecap: () => ipcRenderer.invoke('live-advisor-get-recap'),
     analyze: (options) => ipcRenderer.invoke('live-advisor-analyze', options),
   },
   events: { on, once },

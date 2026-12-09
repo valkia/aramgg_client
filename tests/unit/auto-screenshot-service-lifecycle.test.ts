@@ -117,6 +117,17 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     vi.unstubAllEnvs()
   })
 
+  it('keeps all five chosen augments in order until the match ends', () => {
+    const service = createRunningIdleService()
+    const picked = [1390, 3051, 2062, 1048, 3075]
+    for (const id of [...picked, picked[0]]) {
+      mocks.onTencentSelection!({ at: Date.now(), index: 0, key: null, id })
+    }
+    expect(service.getLiveAdvisorAugmentState().myAugments).toEqual(picked)
+    service.setGameflowPhase('WaitingForStats')
+    expect(service.getLiveAdvisorAugmentState().myAugments).toEqual([])
+  })
+
   it('redisplays the same cards after repeated in-game collapse and expand cycles', async () => {
     const service = createRunningIdleService()
     let now = 100000

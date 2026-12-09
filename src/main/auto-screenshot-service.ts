@@ -38,6 +38,7 @@ import store from './modules/app-store.ts'
 import { createTencentAugmentSource } from './services/augments/tencent-augment-runtime.ts'
 import { isGameDiagnosticsEnabled } from './services/diagnostics/diagnostic-settings.ts'
 import { getPartialOcrScreenshotDir } from './modules/app-paths.ts'
+import { MAX_LIVE_ADVISOR_OWNED_AUGMENTS } from '../shared/live-advisor-types.ts'
 import {
     createInitialPartialAugmentSelection,
     getAugmentIds,
@@ -201,7 +202,8 @@ class AutoScreenshotService {
             })
             const pickedId = Number(details.id)
             if (Number.isSafeInteger(pickedId) && pickedId > 0 && !this.sessionSelectedAugmentIds.includes(pickedId)) {
-                this.sessionSelectedAugmentIds = [...this.sessionSelectedAugmentIds, pickedId].slice(-4)
+                this.sessionSelectedAugmentIds = [...this.sessionSelectedAugmentIds, pickedId]
+                    .slice(-MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
                 logger.info('[live-advisor] session selected augments updated', {
                     pickedId,
                     myAugments: this.sessionSelectedAugmentIds,
@@ -427,12 +429,8 @@ class AutoScreenshotService {
             .map(id => Number(id))
             .filter(id => Number.isSafeInteger(id) && id > 0)
             .slice(0, 4)
-        const myAugments = (this.sessionSelectedAugmentIds || [])
-            .map(id => Number(id))
-            .filter(id => Number.isSafeInteger(id) && id > 0)
-            .slice(0, 4)
         return {
-            myAugments,
+            myAugments: [...this.sessionSelectedAugmentIds],
             candidateAugments,
             observedAt: this.lastDetectedAugmentAt || null,
         }

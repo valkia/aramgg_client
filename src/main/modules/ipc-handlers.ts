@@ -362,7 +362,8 @@ async function buildRandomBenchRecommendation(currentChampionId: number | null =
 
 export function registerIpcHandlers(isDev: boolean): void {
     registerPreferencesIpcHandlers()
-    ipcMain.handle('show-current-champion', () => showCurrentChampionGuide())
+    ipcMain.handle('show-current-champion', (_event, presentation: unknown) =>
+        showCurrentChampionGuide(presentation === 'quick' ? 'quick' : 'manual'))
     ipcMain.handle('get-tab-guide-status', () => getTabGuideStatus())
     ipcMain.handle('set-tab-guide-enabled', (_event, enabled: unknown) => {
         if (typeof enabled !== 'boolean') throw new Error('Expected a boolean')

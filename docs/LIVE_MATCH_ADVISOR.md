@@ -19,7 +19,7 @@
 - **严禁内置任何 API Key**：开源仓库与安装包绝不包含任何硬编码或默认 `hx_live_*` Key；必须由用户在「ARAMGG 助手」主窗口自行填入个人 Key。
 - **主进程加密隔离存储**：API Key 由主进程通过 Electron `safeStorage` 加密后存入 `app-paths.ts` 管理的配置目录，**不加入 `RENDERER_STORE_KEYS` 白名单**；渲染进程永远只能读取脱敏后的 `maskedKey`（如 `hx_live_****1234`），且日志严禁打印明文 Key。
 - **严禁上传个人身份标识**：发送到 `/api/v1/{locale}/advise` 的 JSON 仅包含匿名数字 ID（英雄 ID、装备 ID、海克斯 ID）与金币/游戏时间/人头差，**绝不包含** `PUUID`、`Riot ID`、召唤师名称或对局 `gameId`。
-- **纯只读与手动按需触发**：只读取本地 `https://127.0.0.1:2999/liveclientdata/allgamedata`、腾讯海克斯日志与本地 OCR 识别状态，不执行任何 LCU 写操作；免费/个人 Key 轨道采用**手动点击触发**（每次 `2 credits`），不做后台静默轮询以免消耗用户额度或触发限流。
+- **本机自动读取和可选线上分析**：开局、死亡、复活和候选变化时自动更新快照，只读取本地 LiveClient 和海克斯识别状态。用户开启「自动请求线上分析」后，死亡或出现一轮待选海克斯可各触发一次请求，成功的请求消耗 2 credits。复活只刷新本机快照。
 - **严格校验目标域名**：仅允许向显式配置的 `ARAMGG_DATA_API_ORIGIN`（默认 `https://data.dtodo.cn`，开发可指向本地 `http://127.0.0.1:*`）发送携带 `Authorization` 头的请求，禁止随意跟随外部重定向。
 
 ---
@@ -34,6 +34,7 @@
    src/main/services/live-advisor/live-snapshot.ts  (脱敏快照采集)
                          │
                          ▼
+   src/main/services/live-advisor/session.ts        (局势触发与赛后复盘)
    src/main/services/live-advisor/advisor-client.ts ──► POST /api/v1/{locale}/advise
    src/main/services/live-advisor/api-key-store.ts      (safeStorage 加密读取 Key)
                          │
@@ -54,15 +55,17 @@
 | 层级 | 文件路径 | 职责 |
 | --- | --- | --- |
 | 共享类型 | `src/shared/live-advisor-types.ts` | Key 状态、脱敏对局快照、请求/响应体与额度头类型定义 |
-| IPC 契约 | `src/shared/ipc-contract.ts` | 新增 `ElectronAPI['liveAdvisor']` 5 个类型化桥接方法 |
+| IPC 契约 | `src/shared/ipc-contract.ts` | 配置、快照、会话、复盘和分析的类型化方法及事件 |
 | 主进程服务 | `src/main/services/live-advisor/api-key-store.ts` | API Key 格式校验、`safeStorage` 加密存取与脱敏输出 |
 | 主进程服务 | `src/main/services/live-advisor/live-snapshot.ts` | 解析 LiveClient `allgamedata` + 实时海克斯状态为匿名请求体 |
 | 主进程服务 | `src/main/services/live-advisor/advisor-client.ts` | 调用 `POST /api/v1/{locale}/advise`、解析额度头与错误归一化 |
 | 主进程服务 | `src/main/services/live-advisor/diagnostics.ts` | 脱敏日志摘要工具（完整匿名入参、快照诊断与分析结果结构化摘要） |
 | 主进程服务 | `src/main/services/live-advisor/service.ts` | 编排采集、缓存最近结果、离线示例快照连通测试与全链路 `INFO` 日志 |
-| 主进程 IPC | `src/main/services/live-advisor/ipc-handlers.ts` | 通过 `trustedIpcMain` 注册 5 个受信任 IPC 通道 |
+| 主进程会话 | `src/main/services/live-advisor/session.ts` | 自动快照与线上分析去重，在本机生成最近一局复盘 |
+| 主进程 IPC | `src/main/services/live-advisor/ipc-handlers.ts` | 通过 `trustedIpcMain` 注册分析相关 IPC 通道 |
 | 渲染层配置 | `src/renderer/components/LiveAdvisorConfig.vue` | 主窗口个人 API Key 配置、打开控制台领 Key、一键连通测试 |
 | 渲染层局内 | `src/renderer/components/LiveAdvisorPanel.vue` + `live-advisor/LiveAdvisorResult.vue` | 英雄详情窗「实时决策」Tab 面板（窄侧边栏保持原 2 Tab） |
+| 渲染层赛后 | `src/renderer/components/LiveAdvisorRecap.vue` | 主窗口「最近一局复盘」 |
 | 渲染层多语言 | `src/renderer/i18n/live-advisor.ts` | 完整的 `zh-CN`、`en-US`、`zh-TW` 三语词条 |
 | 单元测试 | `tests/unit/live-advisor.test.ts` + `live-advisor-diagnostics.test.ts` | Key 存储、脱敏快照提取、未识别英雄诊断、日志脱敏与 HTTP 契约单测 |
 
@@ -88,7 +91,12 @@
 ### 3.2 当局海克斯状态（`myAugments` & `candidateAugments`）
 
 - **`candidateAugments`**：从 `autoScreenshotService.getLiveAdvisorAugmentState()` 获取当前检测到的三选一 / 四选一候选海克斯 ID（兼容国服腾讯日志源与全服 PaddleOCR）。
-- **`myAugments`**：在国服腾讯日志源触发 `selection-completed` 时记录本局已选海克斯 ID（新开局/退出 `InProgress` 时自动重置），并与 LiveClient 如有暴露的海克斯 ID 合并去重（最多 4 个）。
+- 候选出现时先在实时决策面板显示本英雄的本地胜率。线上排序仅在返回结果与当前候选仍一致时展示。
+- **`myAugments`**：在国服腾讯日志源触发 `selection-completed` 时记录并去重本局已选海克斯 ID，按选择顺序保留最多 5 个。新开局或退出 `InProgress` 时重置。
+
+第五个已选海克斯的实战记录、后端改动点和验收用例见[实时决策支持第五个已选海克斯](./LIVE_MATCH_ADVISOR_FIFTH_AUGMENT.md)。
+
+对局结束后，主窗口「最近一局复盘」显示赛果、KDA、末段装备、已选海克斯、触发时间线及最近一次成功的分析建议。复盘在本机生成并保存最后一局。
 
 ### 3.3 离线 / 非对局降级策略
 
@@ -129,7 +137,10 @@
 | `429 quota_exceeded` | `quota_exceeded` | 展示当日/永久余额已耗尽及开发者后台入口 |
 | `429`（冷却/限流） | `rate_limited` | 读取 `Retry-After` 展示精确等待秒数 |
 | `503 advisor_rate_limit_unavailable` | `service_unavailable` | 提示限流服务短暂繁忙，本次未扣额度，稍后重试 |
-| 网络错误 / 超时 | `network_error` | 提示检查网络或代理设置，本次未扣本地状态 |
+| 网络错误 | `network_error` | 提示检查网络或代理设置 |
+| 客户端等待超时 | `request_timeout` | 提示稍后重试，默认等待完整响应最多 45 秒 |
+
+打包客户端可使用系统网络设置。需要为分析请求单独指定开发代理时，在本地开发配置里设置 `ARAMGG_LIVE_ADVISOR_PROXY_URL`（HTTP 或 HTTPS 代理）。排查时用响应日志中的 `transport` 确认实际路径。
 
 ---
 
@@ -137,7 +148,7 @@
 
 ```bash
 # 运行实时决策模块单元测试
-npx vitest run tests/unit/live-advisor.test.ts
+npx vitest run live-advisor
 
 # 全量校验（提交前必跑）
 npm run test:unit
@@ -149,7 +160,8 @@ npm run build
 实机联调步骤：
 1. 启动 `npm run dev`，在主窗口「实时对局决策」卡片填入你在 `https://data.dtodo.cn/developer.html` 获取的 `hx_live_*` 个人 Key 并点击保存。
 2. 点击「测试连接」确认接口返回 `200`、延迟与剩余额度。
-3. 进入一局海克斯大乱斗，在英雄详情窗切换到「实时决策」Tab，在选海克斯或回家买装备时点击「分析当前局势」，核对敌我阵容识别、候选海克斯加权排序与下一件对策装推荐。
+3. 进入一局海克斯大乱斗。开局后保存的 Key 会同步到已打开的「实时决策」面板。开局、死亡、复活和出现候选海克斯时，查看快照是否自动刷新。需要线上建议时，可手动分析，或在主窗口开启「自动请求线上分析」。
+4. 从主窗口打开「局内速查」，验证 304 × 432 的透明浮窗可点击穿透，并在约 8 秒后关闭。macOS 也可按住 Tab 打开速查，松手关闭。对局结束后查看主窗口的「最近一局复盘」。
 
 ---
 
@@ -168,3 +180,19 @@ npm run build
 | `scope: "live-advisor-ui"` | 渲染层按钮点击、结果渲染与界面错误展示事件 |
 
 > 隐私约束：以上所有日志均经过脱敏摘要，绝不写入明文 `hx_live_*` Key、`Authorization` 头、`PUUID`、`Riot ID`、召唤师名称或对局 `gameId`。
+
+### 6.1 实战日志 Demo
+
+[下载脱敏 JSON 样例](./demos/live-match-advisor-2026-12-09.json)。`clientRuns` 汇总 2026 年 12 月 9 日的客户端实测，时间为北京时间。样例保留公开英雄 ID、快照计数、请求耗时和结果摘要。
+
+| 时间 | 快照 | 请求结果 |
+| --- | --- | --- |
+| 20:17:43 | 亚索回退快照，缺少敌我阵容 | 这条快照记录未关联到分析结果 |
+| 20:22:40 | 亚索实时快照，4 名队友、5 名敌人 | 8 秒超时，旧版归类为 `network_error` |
+| 20:42:33 | 德莱文实时快照，已有 1 个海克斯 | 8 秒超时，`request_timeout` |
+| 20:49:10 | 德莱文实时快照，局内 479 秒 | 代理请求 20 秒超时，客户端未收到 HTTP 状态 |
+| 20:51:57 | 德莱文实时快照，局内 656 秒 | 代理请求 9.796 秒成功，返回 4 件装备建议 |
+
+`authorizedReplay` 记录用 20:49 那次快照单独发起的一次授权测试，27.234 秒收到完整响应（HTTP 200）。两次请求的耗时说明 20 秒等待上限可能截断正常响应。JSON 样例可离线查看。
+
+20:51 的成功请求发出时，`candidateAugmentCount` 为 0。验证海克斯推荐，请在一轮待选海克斯可见时查看快照计数，线上排名随当前候选一起校验。

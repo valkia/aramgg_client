@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { parseEnv } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -16,6 +17,11 @@ const ELECTRON_VERSION_FILE = path.join(ELECTRON_MODULE_DIR, 'dist', 'version')
 const env = {
   ...process.env,
   ARAMGG_MATCH_HISTORY_DIAGNOSTICS: process.env.ARAMGG_MATCH_HISTORY_DIAGNOSTICS || '1',
+}
+const devEnvFile = path.join(ROOT_DIR, '.env.development.local')
+if (env.ARAMGG_LIVE_ADVISOR_PROXY_URL === undefined && fs.existsSync(devEnvFile)) {
+  const { ARAMGG_LIVE_ADVISOR_PROXY_URL } = parseEnv(fs.readFileSync(devEnvFile, 'utf8'))
+  if (ARAMGG_LIVE_ADVISOR_PROXY_URL) env.ARAMGG_LIVE_ADVISOR_PROXY_URL = ARAMGG_LIVE_ADVISOR_PROXY_URL
 }
 if (env.ELECTRON_RUN_AS_NODE) {
   delete env.ELECTRON_RUN_AS_NODE

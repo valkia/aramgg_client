@@ -102,11 +102,13 @@ export function clearLiveAdvisorApiKey(): LiveAdvisorKeyStatusResult {
   return { success: true, data: status }
 }
 
+export const hasLiveAdvisorApiKey = (): boolean => Boolean(keyStore.readPlainKey())
+
 export async function collectLiveAdvisorSnapshot(options?: {
   fallbackChampionId?: number | null
   useSampleMatch?: boolean
   samplePreset?: LiveAdvisorSamplePreset
-}): Promise<LiveAdvisorSnapshotResult> {
+}, liveSample?: { status: number; data: unknown }): Promise<LiveAdvisorSnapshotResult> {
   const startedAt = Date.now()
   const locale = getDataLocale()
   const roster = await loadSafeRoster()
@@ -133,7 +135,7 @@ export async function collectLiveAdvisorSnapshot(options?: {
   if (!options?.useSampleMatch) {
     const probeStartedAt = Date.now()
     try {
-      const liveClient = await getLCUServiceInstance().getLiveClientAllGameData()
+      const liveClient = liveSample ?? await getLCUServiceInstance().getLiveClientAllGameData()
       const probeDurationMs = Date.now() - probeStartedAt
       if (liveClient?.status === 200 && liveClient.data) {
         const { snapshot, diagnostics } = buildSnapshotWithDiagnostics({
@@ -209,11 +211,17 @@ export async function collectLiveAdvisorSnapshot(options?: {
 
 export async function analyzeLiveMatch(
   options: LiveAdvisorAnalyzeOptions = {},
+  capturedSnapshot?: LiveAdvisorMatchSnapshot,
 ): Promise<LiveAdvisorAnalyzeResult> {
+  const { phase } = getChampionMonitorState()
+  const useSampleMatch = options.useSampleMatch === true
+  const requiresLiveSnapshot = !useSampleMatch && (phase === 'GameStart' || phase === 'InProgress')
+  logger.info('[live-advisor] analyze requested', { phase, useSampleMatch })
+
   const apiKey = keyStore.readPlainKey()
   if (!apiKey) {
     logger.warn('[live-advisor] analyze blocked: missing API key', {
-      useSampleMatch: Boolean(options.useSampleMatch),
+      useSampleMatch,
       fallbackChampionId: options.fallbackChampionId ?? null,
     })
     return {
@@ -223,15 +231,18 @@ export async function analyzeLiveMatch(
     }
   }
 
-  const snapshotResult = await collectLiveAdvisorSnapshot({
+  const snapshot = capturedSnapshot ?? (await collectLiveAdvisorSnapshot({
     fallbackChampionId: options.fallbackChampionId,
-    useSampleMatch: options.useSampleMatch,
+    useSampleMatch,
     samplePreset: options.samplePreset,
-  })
-  const snapshot: LiveAdvisorMatchSnapshot | null = snapshotResult.data ?? null
+  })).data ?? null
+  if (requiresLiveSnapshot && snapshot?.source !== 'live-client') {
+    logger.warn('[live-advisor] analyze blocked: live snapshot unavailable', { phase, source: snapshot?.source ?? null })
+    return { success: false, errorCode: 'live_match_unavailable', ...(snapshot ? { snapshot } : {}) }
+  }
   if (!snapshot) {
     logger.warn('[live-advisor] analyze blocked: missing champion snapshot', {
-      useSampleMatch: Boolean(options.useSampleMatch),
+      useSampleMatch,
       fallbackChampionId: options.fallbackChampionId ?? null,
     })
     return {

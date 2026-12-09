@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 text-[var(--lol-text)]" data-testid="in-game-guide">
+  <div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-3 text-[var(--lol-text)]" :class="{ 'quick-guide': compact }" data-testid="in-game-guide">
     <header class="flex items-center gap-3 border-b border-[var(--lol-border-soft)] pb-2">
       <img :src="getChampionSquareIconUrl(championId)" :alt="championName" class="h-8 w-8 shrink-0 rounded border border-[var(--lol-border-soft)]" />
       <div class="min-w-0">
@@ -51,7 +51,7 @@
           </div>
         </div>
       </section>
-      <p class="mb-0 mt-auto text-[10px] leading-4 text-[var(--lol-muted)]">{{ t('inGameGuide.note') }}</p>
+      <p v-if="heldTab" class="mb-0 mt-auto text-[10px] leading-4 text-[var(--lol-muted)]">{{ t('inGameGuide.note') }}</p>
     </template>
   </div>
 </template>
@@ -68,6 +68,8 @@ const props = defineProps({
   route: Object,
   augments: { type: Array, default: () => [] },
   loading: Boolean,
+  heldTab: Boolean,
+  compact: Boolean,
   itemName: { type: Function, required: true },
   itemIcon: { type: Function, required: true },
 })
@@ -81,6 +83,26 @@ const priority = computed(() => {
   return t('augment.skillPriority', { primary, secondary, tertiary })
 })
 const groups = computed(() => [{ rarity: 'kSilver', label: 'silver' }, { rarity: 'kGold', label: 'gold' }, { rarity: 'kPrismatic', label: 'prismatic' }].map(({ rarity, label }) => ({
-  rarity, label, rows: props.augments.filter(augment => augment.rarity === rarity).slice(0, 2),
+  rarity, label, rows: props.augments.filter(augment => augment.rarity === rarity).slice(0, props.compact ? 1 : 2),
 })))
 </script>
+
+<style scoped>
+.quick-guide {
+  gap: 5px;
+  padding: 8px;
+  color: #fff4df;
+  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+}
+
+.quick-guide :is(header, section) {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: rgba(7, 13, 20, 0.42);
+}
+
+.quick-guide :is(header, section, p) {
+  color: inherit;
+}
+</style>

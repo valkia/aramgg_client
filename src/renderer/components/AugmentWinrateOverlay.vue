@@ -3,10 +3,10 @@
     <div
       v-if="visible"
       class="augment-overlay"
-      :class="{ 'side-panel-mode': isSidePanel, 'in-game-guide-mode': inGameGuide }"
+      :class="{ 'side-panel-mode': isSidePanel, 'in-game-guide-mode': inGameGuide, 'passive-guide-mode': isPassiveGuide }"
     >
-      <header class="insight-titlebar">
-        <h1>{{ inGameGuide ? t('inGameGuide.title') : isSidePanel ? t('augment.recommendation') : t('augment.championDetails') }}</h1>
+      <header v-if="!isPassiveGuide" class="insight-titlebar">
+        <h1>{{ isSidePanel ? t('augment.recommendation') : t('augment.championDetails') }}</h1>
         <div class="window-controls">
           <button v-if="isSidePanel" class="window-control" type="button" :aria-label="t('common.minimize')" @click="closeOverlay('manual')">
             <Minus class="window-icon" />
@@ -28,10 +28,25 @@
         <p>{{ error }}</p>
       </div>
 
-      <InGameGuide v-else-if="inGameGuide && contentVisible"
-        :champion-id="Number(championId)" :champion-name="championName"
-        :route="buildRoutes[0]" :augments="displayAugments" :loading="championDataLoading"
-        :item-name="getItemName" :item-icon="getItemIconUrl" />
+      <div v-else-if="inGameGuide && contentVisible" class="flex min-h-0 flex-1 flex-col">
+        <div v-if="!isPassiveGuide" class="tabs-list in-game-tabs">
+          <button
+            v-for="tab in inGameTabs" :key="tab.key" type="button" class="tab-btn"
+            :class="{ active: inGameTab === tab.key }" :aria-pressed="inGameTab === tab.key"
+            @click="inGameTab = tab.key"
+          >
+            <span class="tab-text">{{ tab.label }}</span>
+          </button>
+        </div>
+        <div class="flex min-h-0 flex-1 flex-col" :class="{ 'overflow-y-auto': !isPassiveGuide }">
+          <LiveAdvisorPanel v-if="!isPassiveGuide && inGameTab === 'advisor'"
+            class="px-4 py-3" :champion-id="Number(championId) || null" :local-augments="displayAugments" />
+          <InGameGuide v-else
+            :champion-id="Number(championId)" :champion-name="championName"
+            :route="buildRoutes[0]" :augments="displayAugments" :loading="championDataLoading"
+            :item-name="getItemName" :item-icon="getItemIconUrl" :held-tab="isTabGuide" :compact="isPassiveGuide" />
+        </div>
+      </div>
 
       <!-- 主内容区 -->
       <div v-else-if="contentVisible" class="overlay-content">
@@ -446,7 +461,7 @@
 
             <!-- 实时决策 Tab -->
             <div v-if="!isSidePanel && activeTab === 'advisor'" class="tab-panel">
-              <LiveAdvisorPanel :champion-id="championId ? Number(championId) : null" />
+              <LiveAdvisorPanel :champion-id="championId ? Number(championId) : null" :local-augments="displayAugments" />
             </div>
           </div>
         </div>
@@ -546,7 +561,11 @@ const { t } = useI18n()
 
 const DEFAULT_ACTIVE_TAB = 'augments'
 const visible = ref(false)
-const inGameGuide = ref(false)
+const presentation = ref('full')
+const inGameGuide = computed(() => presentation.value !== 'full')
+const isTabGuide = computed(() => presentation.value === 'tab-guide')
+const isPassiveGuide = computed(() => isTabGuide.value || presentation.value === 'quick-guide')
+const inGameTab = ref('guide')
 const loading = ref(false)
 const championDataLoading = ref(false)
 const error = ref(null)
@@ -786,6 +805,10 @@ const tabs = computed(() => [
       ]
     : []),
 ])
+const inGameTabs = computed(() => [
+  { key: 'guide', label: t('inGameGuide.title') },
+  { key: 'advisor', label: t('augment.tabs.advisor') },
+])
 
 // 稀有度选项
 const rarityOptions = computed(() => [
@@ -1004,7 +1027,12 @@ const getItemIconUrl = (itemId) => itemIconById.value.get(String(itemId)) || get
  * 显示浮窗
  */
 const showOverlay = async (data) => {
-  inGameGuide.value = !isSidePanel.value && (data?.presentation === 'in-game' || data?.dataSource === 'in-progress')
+  const nextPresentation = isSidePanel.value ? 'full' :
+    (data?.presentation ?? (data?.dataSource === 'in-progress' ? 'in-game' : 'full'))
+  if (!visible.value || presentation.value !== nextPresentation || Number(championId.value) !== Number(data?.championId)) {
+    inGameTab.value = 'guide'
+  }
+  presentation.value = nextPresentation
   if (data && !data.pending && !data.error) {
     lastOverlayPayload = data
   }
@@ -1385,7 +1413,10 @@ onMounted(() => {
       return
     }
 
-    inGameGuide.value = true
+    if (presentation.value === 'full') {
+      presentation.value = 'in-game'
+      inGameTab.value = 'guide'
+    }
     logOverlayInfo('game-in-progress received; champion insight visibility handled by main process')
   }))
 
@@ -1448,10 +1479,17 @@ defineExpose({
   width: 100vw;
   height: 100vh;
   max-height: 100vh;
+  background: rgba(10, 17, 24, 0.86);
 }
 
 .in-game-guide-mode .insight-titlebar h1 {
   font-size: 14px;
+}
+
+.augment-overlay.passive-guide-mode {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .overlay-fade-enter-active,
@@ -2555,9 +2593,14 @@ defineExpose({
   border-bottom: 0;
 }
 
-.side-panel-mode .tabs-list {
+.side-panel-mode .tabs-list,
+.tabs-list.in-game-tabs {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding-top: 12px;
+}
+
+.in-game-tabs .tab-btn {
+  min-height: 40px;
 }
 
 .tab-btn {

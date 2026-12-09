@@ -21,7 +21,7 @@ export const electronAPI: ElectronAPI = {
   windows: {
     ready: () => requireElectronAPI().windows.ready(),
     showPopup: (...args) => requireElectronAPI().windows.showPopup(...args),
-    showCurrentChampion: () => requireElectronAPI().windows.showCurrentChampion(),
+    showCurrentChampion: (presentation) => requireElectronAPI().windows.showCurrentChampion(presentation),
     getTabGuideStatus: () => requireElectronAPI().windows.getTabGuideStatus(),
     setTabGuideEnabled: (enabled) => requireElectronAPI().windows.setTabGuideEnabled(enabled),
     hidePopup: (...args) => requireElectronAPI().windows.hidePopup(...args),
@@ -128,6 +128,8 @@ export const electronAPI: ElectronAPI = {
     setApiKey: (apiKey) => requireElectronAPI().liveAdvisor.setApiKey(apiKey),
     clearApiKey: () => requireElectronAPI().liveAdvisor.clearApiKey(),
     getMatchSnapshot: (options) => requireElectronAPI().liveAdvisor.getMatchSnapshot(options),
+    getSession: () => requireElectronAPI().liveAdvisor.getSession(),
+    getRecap: () => requireElectronAPI().liveAdvisor.getRecap(),
     analyze: (options) => requireElectronAPI().liveAdvisor.analyze(options),
   },
   events: {

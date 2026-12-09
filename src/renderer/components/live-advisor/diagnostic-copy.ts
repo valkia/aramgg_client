@@ -43,6 +43,7 @@ export function buildSafeDiagnosticReport(input: DiagnosticCopyInput): string {
       ? {
           success: lastResult.success,
           httpStatus: lastResult.httpStatus ?? null,
+          transport: lastResult.transport ?? null,
           errorCode: lastResult.errorCode ?? null,
           error: lastResult.error ?? null,
           quota: lastResult.quota ?? null,

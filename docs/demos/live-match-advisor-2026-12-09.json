@@ -1,0 +1,114 @@
+{
+  "clientRuns": [
+    {
+      "timestamp": "2026-12-09T20:17:43.985+08:00",
+      "event": "fallback snapshot built",
+      "snapshot": {
+        "source": "fallback",
+        "myChampionId": 157,
+        "allyCount": 0,
+        "enemyCount": 0,
+        "myAugmentCount": 1,
+        "candidateAugmentCount": 0
+      },
+      "result": null
+    },
+    {
+      "timestamp": "2026-12-09T20:22:40.348+08:00",
+      "event": "analyze failed",
+      "snapshot": {
+        "source": "live-client",
+        "myChampionId": 157,
+        "allyCount": 4,
+        "enemyCount": 5,
+        "myAugmentCount": 0,
+        "candidateAugmentCount": 0,
+        "gameTimeSeconds": 505
+      },
+      "result": {
+        "ok": false,
+        "httpStatus": null,
+        "errorCode": "network_error",
+        "timeoutMs": 8000,
+        "clientDurationMs": 8086
+      }
+    },
+    {
+      "timestamp": "2026-12-09T20:42:33.146+08:00",
+      "event": "analyze failed",
+      "snapshot": {
+        "source": "live-client",
+        "myChampionId": 119,
+        "allyCount": 4,
+        "enemyCount": 5,
+        "myItemCount": 4,
+        "enemyItemCount": 8,
+        "myAugmentCount": 1,
+        "candidateAugmentCount": 0,
+        "gameTimeSeconds": 93
+      },
+      "result": {
+        "ok": false,
+        "httpStatus": null,
+        "errorCode": "request_timeout",
+        "timeoutMs": 8000,
+        "clientDurationMs": 8053
+      }
+    },
+    {
+      "timestamp": "2026-12-09T20:49:10.647+08:00",
+      "event": "analyze failed",
+      "snapshot": {
+        "source": "live-client",
+        "myChampionId": 119,
+        "allyCount": 4,
+        "enemyCount": 5,
+        "myItemCount": 6,
+        "enemyItemCount": 17,
+        "myAugmentCount": 1,
+        "candidateAugmentCount": 0,
+        "gameTimeSeconds": 479
+      },
+      "result": {
+        "ok": false,
+        "httpStatus": null,
+        "transport": "configured-proxy",
+        "errorCode": "request_timeout",
+        "timeoutMs": 20000,
+        "clientDurationMs": 20015
+      }
+    },
+    {
+      "timestamp": "2026-12-09T20:51:57.737+08:00",
+      "event": "analyze succeeded",
+      "snapshot": {
+        "source": "live-client",
+        "myChampionId": 119,
+        "allyCount": 4,
+        "enemyCount": 5,
+        "myItemCount": 6,
+        "enemyItemCount": 23,
+        "myAugmentCount": 0,
+        "candidateAugmentCount": 0,
+        "gameTimeSeconds": 656
+      },
+      "result": {
+        "ok": true,
+        "transport": "configured-proxy",
+        "clientDurationMs": 9796,
+        "serverLatencyMs": 8041,
+        "nextItemCount": 4,
+        "augmentRecommendationCount": 0,
+        "creditsCost": 2
+      }
+    }
+  ],
+  "authorizedReplay": {
+    "replaysClientRun": "2026-12-09T20:49:10.647+08:00",
+    "httpStatus": 200,
+    "clientDurationMs": 27234,
+    "serverLatencyMs": 23141,
+    "nextItemCount": 4,
+    "creditsCost": 2
+  }
+}

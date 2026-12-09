@@ -12,6 +12,7 @@ vi.mock('../../src/main/modules/user-preferences.ts', () => ({
 vi.mock('../../src/main/modules/window-manager.ts', () => {
   const win = { isDestroyed: () => false, showInactive: m.show, moveTop: vi.fn(), hide: m.hide, webContents: { send: m.send } }
   return { ensurePopupWindow: async () => { if (m.ready) await m.ready; return win }, getPopupWindow: () => win,
+    getPopupPresentation: () => ({ clickThrough: m.presentation.mock.lastCall?.[1] === true }),
     applyPopupWindowLayout: vi.fn(), setPopupPresentation: m.presentation }
 })
 import { showCurrentChampionGuide, hideCurrentChampionGuide } from '../../src/main/modules/champion-guide.ts'
@@ -20,9 +21,24 @@ describe('current champion guide', () => {
   it('explicitly opens the current hero even when automatic display is disabled', async () => {
     m.showDetails = false
     expect((await showCurrentChampionGuide()).success).toBe(true)
-    expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ championId: 112, benchRecommendation: null }))
+    expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ championId: 112, presentation: 'in-game', benchRecommendation: null }))
     expect(m.presentation).toHaveBeenCalledWith(true, false)
     expect(m.show).toHaveBeenCalledOnce()
+  })
+  it('requests the click-through presentation when opened by Tab', async () => {
+    expect((await showCurrentChampionGuide('tab')).success).toBe(true)
+    expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ presentation: 'tab-guide' }))
+    expect(m.presentation).toHaveBeenCalledWith(true, true)
+  })
+  it('shows the compact quick guide without taking input and hides it after eight seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      expect((await showCurrentChampionGuide('quick')).success).toBe(true)
+      expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ presentation: 'quick-guide' }))
+      expect(m.presentation).toHaveBeenCalledWith(true, true)
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(m.hide).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
   })
   it('does not fall back to the last match hero', async () => {
     m.state.selectedChampionId = null

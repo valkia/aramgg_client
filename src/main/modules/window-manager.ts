@@ -68,6 +68,8 @@ const matchDetailOwners = new Map<WebContents, OwnedMatchDetailSnapshot>()
 
 const MAIN_WINDOW_SIZE = { width: 472, height: 752 }
 const POPUP_WINDOW_SIZE = { width: 360, height: 640 }
+const IN_GAME_WINDOW_SIZE = { width: 336, height: 540 }
+const QUICK_GUIDE_WINDOW_SIZE = { width: 304, height: 432 }
 const POPUP_WINDOW_POSITION_KEY = 'windows.championInsightPosition'
 const FLOATING_WINDOW_SIZE = { width: 760, height: 170 }
 const AUGMENT_SIDE_PANEL_WINDOW_SIZE = { width: 360, height: 640 }
@@ -119,16 +121,18 @@ function getDisplayForMainWindow() {
 }
 
 function getPopupBounds(): Rectangle {
-    const savedPosition = parseWindowPosition(store.get(POPUP_WINDOW_POSITION_KEY))
+    const savedPosition = popupClickThrough ? null : parseWindowPosition(store.get(POPUP_WINDOW_POSITION_KEY))
     const display = savedPosition
         ? screen.getDisplayNearestPoint(savedPosition)
         : getDisplayForMainWindow()
     const area = display.workArea || display.bounds
-    const width = Math.min(POPUP_WINDOW_SIZE.width, area.width)
-    const height = Math.min(POPUP_WINDOW_SIZE.height, area.height)
+    const inGame = popupGameflowPhase === 'GameStart' || popupGameflowPhase === 'InProgress'
+    const size = popupClickThrough ? QUICK_GUIDE_WINDOW_SIZE : inGame ? IN_GAME_WINDOW_SIZE : POPUP_WINDOW_SIZE
+    const width = Math.min(size.width, area.width)
+    const height = Math.min(size.height, area.height)
     const rightAlignedX = area.x + area.width - width - 140
     const defaultPosition = {
-        x: Math.max(area.x + 20, rightAlignedX),
+        x: popupClickThrough ? area.x + 20 : Math.max(area.x + 20, rightAlignedX),
         y: area.y + Math.max(20, Math.round((area.height - height) / 2)),
     }
     const position = fitWindowPositionToWorkArea(
@@ -145,7 +149,7 @@ function getPopupBounds(): Rectangle {
 }
 
 function savePopupWindowPosition(): void {
-    if (!popupWindow || popupWindow.isDestroyed()) {
+    if (!popupWindow || popupWindow.isDestroyed() || popupClickThrough) {
         return
     }
 
@@ -181,9 +185,9 @@ function getAugmentSidePanelBounds(): Rectangle {
     }
 }
 
-export function applyPopupWindowLayout() {
+export function applyPopupWindowLayout(force = false) {
     if (popupWindow && !popupWindow.isDestroyed()) {
-        if (popupWindow.isVisible()) {
+        if (!force && popupWindow.isVisible()) {
             return
         }
         popupWindow.setBounds(getPopupBounds())
@@ -209,8 +213,13 @@ export function applyAugmentSidePanelWindowLayout() {
 }
 
 export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupGameflowPhase): void {
+    const previousPhase = popupGameflowPhase
     if (phase !== popupGameflowPhase) {
-        if (popupClickThrough) setPopupClickThrough(false)
+        if (popupClickThrough) {
+            popupWindow?.hide()
+            setPopupClickThrough(false)
+            popupOpenedManually = false
+        }
         if (phase === 'GameStart' || phase === 'InProgress') popupOpenedManually = false
     }
     popupGameflowPhase = phase
@@ -219,6 +228,8 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
     }
 
     const inGame = phase === 'GameStart' || phase === 'InProgress'
+    const wasInGame = previousPhase === 'GameStart' || previousPhase === 'InProgress'
+    if (wasInGame !== inGame) applyPopupWindowLayout(true)
     // 局内主动打开的攻略需要压在全屏游戏上方，不受“强制置顶”偏好限制。
     setOverlayAlwaysOnTop(popupWindow,
         popupClickThrough || (popupOpenedManually && inGame) || shouldKeepChampionInsightOnTop(), 'popup')
@@ -236,21 +247,25 @@ function setPopupClickThrough(clickThrough: boolean): void {
     popupClickThrough = clickThrough
     if (popupWindow && !popupWindow.isDestroyed()) {
         popupWindow.setIgnoreMouseEvents(clickThrough, { forward: true })
+        popupWindow.setFocusable(!clickThrough)
     }
 }
 
 /**
- * 当前英雄攻略/局内速查的展示方式：explicit 复用手动打开语义，clickThrough 仅用于 Tab 速查。
+ * 当前英雄攻略/局内速查的展示方式：explicit 复用手动打开语义，clickThrough 用于非交互速查。
  */
 export function setPopupPresentation(explicit: boolean, clickThrough = false): void {
+    const layoutChanged = popupClickThrough !== clickThrough
     popupOpenedManually = explicit
     setPopupClickThrough(clickThrough)
+    if (layoutChanged && !clickThrough && !explicit && popupWindow?.isVisible()) popupWindow.hide()
+    if (layoutChanged) applyPopupWindowLayout(true)
     applyPopupWindowPreferences()
 }
 
 export function showPopupWindowManually(): void {
     if (!popupWindow || popupWindow.isDestroyed()) return
-    popupOpenedManually = true
+    setPopupPresentation(true)
     if (popupWindow.isMinimized()) popupWindow.restore()
     applyPopupWindowLayout()
     popupWindow.show()
@@ -677,9 +692,12 @@ export const createPopupWindow = async (
         ...(process.platform === 'darwin' ? { type: 'panel' as const } : {}),
         show: false,
         frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        hasShadow: false,
         skipTaskbar: true,
         closable: false,
-        resizable: isDev || false,
+        resizable: false,
         fullscreenable: false,
         alwaysOnTop: shouldKeepChampionInsightOnTop(),
         ...bounds,

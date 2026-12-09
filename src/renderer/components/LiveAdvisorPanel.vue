@@ -75,12 +75,15 @@
       <p v-else-if="!loadingSnapshot" class="mb-0 mt-1.5 text-[11px] leading-relaxed text-[var(--lol-muted)]">
         {{ t('liveAdvisor.noLiveMatchHint') }}
       </p>
+      <p v-if="trigger && snapshot?.source === 'live-client'" class="mb-0 mt-1 text-[11px] text-[var(--lol-muted)]">
+        {{ t('liveAdvisor.updatedBy', { event: t(`liveAdvisor.triggers.${trigger}`) }) }}
+      </p>
 
       <div class="mt-2.5 flex flex-wrap gap-2">
         <button
           type="button"
           class="inline-flex flex-1 items-center justify-center gap-1.5 rounded border border-[#c29c6d]/60 bg-[#c29c6d]/20 px-3 py-1.5 text-xs font-semibold text-[var(--lol-gold-2)] hover:bg-[#c29c6d]/30 disabled:cursor-not-allowed disabled:opacity-45"
-          :disabled="analyzing || !keyStatus.configured || !snapshot"
+          :disabled="analyzing || loadingSnapshot || !keyStatus.configured"
           @click="runAnalyze(false)"
         >
           <Sparkles class="h-3.5 w-3.5" :class="{ 'animate-pulse': analyzing }" />
@@ -128,12 +131,25 @@
       </p>
     </section>
 
-    <LiveAdvisorResult v-if="advice" :advice="advice" :quota="quota" />
+    <section v-if="snapshot?.source === 'live-client' && !showLiveAugmentAdvice"
+      class="rounded border border-[var(--lol-border-soft)] bg-[#091520]/80 p-2.5">
+      <h4 class="m-0 text-xs font-semibold text-[var(--lol-gold-2)]">{{ t('liveAdvisor.localCandidates') }}</h4>
+      <ul v-if="localCandidates.length" class="m-0 mt-2 grid gap-1.5 p-0">
+        <li v-for="candidate in localCandidates" :key="candidate.id" class="flex items-center gap-2 text-xs">
+          <img v-if="candidate.row?.iconPath" :src="getAugmentIconUrl(candidate.row.iconPath)" alt="" class="h-6 w-6 shrink-0 rounded">
+          <span class="min-w-0 flex-1">{{ candidate.row?.name || t('matchHistory.augmentFallback', { id: candidate.id }) }}</span>
+          <span class="shrink-0 text-[var(--lol-muted)] tabular-nums">{{ candidate.row?.winRate == null
+            ? t('augment.unavailable') : formatPercent(candidate.row.winRate) }}</span>
+        </li>
+      </ul>
+      <p v-else class="m-0 mt-1.5 text-[11px] text-[var(--lol-muted)]">{{ t('liveAdvisor.noCandidates') }}</p>
+    </section>
+    <LiveAdvisorResult v-if="advice" :advice="advice" :quota="quota" :show-augments="showLiveAugmentAdvice" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Copy, ExternalLink, KeyRound, RefreshCw, Sparkles, Zap } from 'lucide-vue-next'
 import type {
@@ -144,14 +160,19 @@ import type {
   LiveAdvisorQuotaInfo,
   LiveAdvisorResponse,
   LiveAdvisorSamplePreset,
+  LiveAdvisorSessionUpdate,
+  LiveAdvisorTrigger,
 } from '../../shared/live-advisor-types.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
 import { buildSafeDiagnosticReport } from './live-advisor/diagnostic-copy.ts'
 import LiveAdvisorResult from './live-advisor/LiveAdvisorResult.vue'
+import { getAugmentIconUrl } from '../service/cdn'
+import { formatPercent } from '../service/overlay-formatters.ts'
 
 const SAMPLE_PRESET_IDS: LiveAdvisorSamplePreset[] = ['high-heal', 'heavy-ap-cc', 'heavy-shield', 'heavy-frontline']
 
-const props = defineProps<{ championId?: number | null }>()
+type LocalAugment = { id?: number | string; augmentId?: number | string; name?: string; iconPath?: string; winRate?: number | null }
+const props = defineProps<{ championId?: number | null; localAugments?: LocalAugment[] }>()
 const { t, locale } = useI18n()
 
 const keyChecked = ref(false)
@@ -164,13 +185,32 @@ const keyStatus = ref<LiveAdvisorKeyStatus>({
 })
 const snapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
 const loadingSnapshot = ref(false)
-const analyzing = ref(false)
+const manualAnalyzing = ref(false)
+const sessionAnalyzing = ref(false)
+const analyzing = computed(() => manualAnalyzing.value || sessionAnalyzing.value)
+const trigger = ref<LiveAdvisorTrigger | null>(null)
 const advice = ref<LiveAdvisorResponse | null>(null)
+const adviceSnapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
 const quota = ref<LiveAdvisorQuotaInfo | null>(null)
 const lastResult = ref<LiveAdvisorAnalyzeResult | null>(null)
 const selectedPreset = ref<LiveAdvisorSamplePreset>('high-heal')
 const copiedDiagnostics = ref(false)
 const errorMessage = ref('')
+const unsubscribe: (() => void)[] = []
+let sessionRevision = -1
+
+const candidateIds = computed(() => snapshot.value?.request?.candidateAugments ?? [])
+const localCandidates = computed(() => {
+  const rows = new Map(props.localAugments?.map(row => [Number(row.augmentId ?? row.id), row]))
+  return candidateIds.value.map(id => ({ id, row: rows.get(id) }))
+    .sort((a, b) => (b.row?.winRate ?? -1) - (a.row?.winRate ?? -1))
+})
+const showLiveAugmentAdvice = computed(() => {
+  if (!advice.value?.augmentRecommendation?.candidates.length) return false
+  if (snapshot.value?.source !== 'live-client') return true
+  return adviceSnapshot.value?.source === 'live-client' &&
+    adviceSnapshot.value.request.candidateAugments?.join(',') === candidateIds.value.join(',')
+})
 
 const snapshotSourceLabel = computed(() => {
   const source = snapshot.value?.source
@@ -191,11 +231,16 @@ function hasLiveAdvisorApi(): boolean {
 }
 
 async function loadInitialState() {
-  if (!hasLiveAdvisorApi()) return
   const statusRes = await electronAPI.liveAdvisor.getKeyStatus()
-  if (statusRes.success && statusRes.data) keyStatus.value = statusRes.data
+  if (!keyChecked.value && statusRes.success && statusRes.data) keyStatus.value = statusRes.data
   keyChecked.value = true
-  await refreshSnapshot()
+  if (!snapshot.value) await refreshSnapshot()
+}
+
+function updateSnapshot(next: LiveAdvisorMatchSnapshot | null | undefined) {
+  if (!next) return
+  if (snapshot.value?.source === 'live-client' && snapshot.value.capturedAt > next.capturedAt) return
+  snapshot.value = next
 }
 
 async function refreshSnapshot() {
@@ -203,15 +248,49 @@ async function refreshSnapshot() {
   loadingSnapshot.value = true
   try {
     const res = await electronAPI.liveAdvisor.getMatchSnapshot({ fallbackChampionId: props.championId ?? null })
-    if (res.success) snapshot.value = res.data ?? null
+    if (res.success) updateSnapshot(res.data)
   } finally {
     loadingSnapshot.value = false
   }
 }
 
+function applyResult(result: LiveAdvisorAnalyzeResult) {
+  lastResult.value = result
+  if (result.quota) quota.value = result.quota
+  if (result.success && result.data) {
+    advice.value = result.data
+    adviceSnapshot.value = result.snapshot ?? null
+    errorMessage.value = ''
+  } else {
+    errorMessage.value = formatError(result.errorCode, result.quota?.retryAfterSeconds, result.error)
+  }
+}
+
+function applySession(state: LiveAdvisorSessionUpdate) {
+  if (state.revision <= sessionRevision) return
+  sessionRevision = state.revision
+  if (state.snapshot && props.championId && state.snapshot.summary.myChampionId !== props.championId) return
+  if (!state.snapshot && snapshot.value?.source === 'live-client') {
+    snapshot.value = null
+    advice.value = null
+    adviceSnapshot.value = null
+    lastResult.value = null
+    errorMessage.value = ''
+  }
+  if (state.analyzing && !sessionAnalyzing.value) errorMessage.value = ''
+  sessionAnalyzing.value = state.analyzing
+  trigger.value = state.trigger
+  updateSnapshot(state.snapshot)
+  if (state.result) applyResult(state.result)
+}
+
 function logUiInfo(event: string, payload: Record<string, unknown>) {
   if (!hasElectronAPI() || !window.electronAPI?.diagnostics?.logRendererInfo) return
-  electronAPI.diagnostics.logRendererInfo({ scope: 'live-advisor-ui', event, ...payload })
+  try {
+    electronAPI.diagnostics.logRendererInfo({ type: 'live-advisor-ui', message: event, details: payload })
+  } catch (error) {
+    console.warn('Failed to send live advisor diagnostic log:', error)
+  }
 }
 
 async function copyDiagnostics() {
@@ -232,8 +311,10 @@ async function copyDiagnostics() {
 }
 
 async function runAnalyze(useSampleMatch: boolean) {
-  if (!hasLiveAdvisorApi()) return
-  analyzing.value = true
+  if (!hasLiveAdvisorApi() || analyzing.value) return
+  const startedInGame = snapshot.value?.source === 'live-client'
+  const startedRevision = sessionRevision
+  manualAnalyzing.value = true
   errorMessage.value = ''
   logUiInfo('analyze-clicked', {
     useSampleMatch,
@@ -247,15 +328,13 @@ async function runAnalyze(useSampleMatch: boolean) {
       useSampleMatch,
       ...(useSampleMatch ? { samplePreset: selectedPreset.value } : {}),
     })
-    lastResult.value = res
-    if (res.snapshot) snapshot.value = res.snapshot
-    if (res.quota) quota.value = res.quota
+    if (startedInGame && sessionRevision > startedRevision && !snapshot.value) return
+    updateSnapshot(res.snapshot)
+    applyResult(res)
     if (!res.success || !res.data) {
-      errorMessage.value = formatError(res.errorCode, res.quota?.retryAfterSeconds, res.error)
       logUiInfo('analyze-error-shown', { errorCode: res.errorCode ?? null, httpStatus: res.httpStatus ?? null })
       return
     }
-    advice.value = res.data
     logUiInfo('analyze-result-rendered', {
       championId: res.data.champion.id,
       augments: res.data.augmentRecommendation?.candidates.length ?? 0,
@@ -263,10 +342,12 @@ async function runAnalyze(useSampleMatch: boolean) {
       latencyMs: res.data.meta.latencyMs,
     })
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : String(error)
-    logUiInfo('analyze-exception', { message: errorMessage.value })
+    const message = error instanceof Error ? error.message : String(error)
+    lastResult.value = { success: false, error: message }
+    errorMessage.value = t('liveAdvisor.analysisFailed')
+    logUiInfo('analyze-exception', { message })
   } finally {
-    analyzing.value = false
+    manualAnalyzing.value = false
   }
 }
 
@@ -280,6 +361,7 @@ watch(
   () => props.championId,
   () => {
     advice.value = null
+    adviceSnapshot.value = null
     lastResult.value = null
     errorMessage.value = ''
     void refreshSnapshot()
@@ -287,6 +369,19 @@ watch(
 )
 
 onMounted(() => {
-  void loadInitialState()
+  if (!hasLiveAdvisorApi()) return
+  unsubscribe.push(electronAPI.events.on('live-advisor-key-status-changed', (status) => {
+    keyStatus.value = status
+    keyChecked.value = true
+    const errorCode = lastResult.value?.errorCode
+    if (errorCode === 'missing_api_key' || errorCode === 'invalid_api_key') errorMessage.value = ''
+  }))
+  if (typeof window.electronAPI?.liveAdvisor?.getSession === 'function') {
+    unsubscribe.push(electronAPI.events.on('live-advisor-session-changed', applySession))
+    void electronAPI.liveAdvisor.getSession().then(applySession).catch(() => {})
+  }
+  void loadInitialState().catch(() => { errorMessage.value = t('liveAdvisor.analysisFailed') })
 })
+
+onBeforeUnmount(() => unsubscribe.splice(0).forEach(stop => stop()))
 </script>

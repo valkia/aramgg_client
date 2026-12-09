@@ -22,6 +22,7 @@ vi.mock('electron', async () => {
     isVisibleOnAllWorkspaces() { return false }
     setVisibleOnAllWorkspaces = vi.fn()
     setIgnoreMouseEvents = vi.fn()
+    setFocusable = vi.fn()
     showInactive() { this.show() }
     moveTop = vi.fn()
     webContents = Object.assign(new EventEmitter(), {
@@ -85,6 +86,22 @@ async function setup() {
 const macLevel = (onTop: boolean) => process.platform === 'darwin' ? [onTop ? 1 : 0] : []
 
 describe('champion window preferences', () => {
+  it('uses transparent compact bounds for click-through and restores interaction for the details window', async () => {
+    const { manager, popup } = await setup()
+    expect((popup as any).options).toMatchObject({ transparent: true, resizable: false })
+    manager.applyPopupWindowPreferences('InProgress')
+    manager.setPopupPresentation(true, true)
+    popup.showInactive()
+    expect(popup.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 304, height: 432 }))
+    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
+
+    manager.showPopupWindowManually()
+    expect(popup.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 336, height: 540 }))
+    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
+    expect(popup.setFocusable).toHaveBeenLastCalledWith(true)
+  })
+
   it('allows the hidden detail window to close when quitting', async () => {
     const { manager, popup } = await setup()
     expect(popup.isVisible()).toBe(false)

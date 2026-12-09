@@ -40,7 +40,7 @@
 
     <!-- 候选海克斯排序 -->
     <section
-      v-if="advice.augmentRecommendation?.candidates.length"
+      v-if="showAugments && advice.augmentRecommendation?.candidates.length"
       class="rounded border border-[var(--lol-border-soft)] bg-[#091520]/80 p-2.5"
     >
       <h4 class="m-0 mb-2 text-xs font-semibold text-[var(--lol-gold-2)]">
@@ -185,6 +185,7 @@ import type { LiveAdvisorQuotaInfo, LiveAdvisorResponse } from '../../../shared/
 const props = defineProps<{
   advice: LiveAdvisorResponse
   quota: LiveAdvisorQuotaInfo | null
+  showAugments: boolean
 }>()
 
 const { t } = useI18n()

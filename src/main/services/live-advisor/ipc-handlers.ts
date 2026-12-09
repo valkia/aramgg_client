@@ -1,19 +1,30 @@
 import type { LiveAdvisorAnalyzeOptions } from '../../../shared/live-advisor-types.ts'
+import { notifyAllWindows } from '../../modules/window-manager.ts'
 import { trustedIpcMain as ipcMain } from '../../security/trusted-ipc.ts'
 import {
-  analyzeLiveMatch,
   clearLiveAdvisorApiKey,
   collectLiveAdvisorSnapshot,
   getLiveAdvisorKeyStatus,
   setLiveAdvisorApiKey,
 } from './service.ts'
+import { analyzeLiveAdvisorManually, getLiveAdvisorRecap, getLiveAdvisorSession } from './session.ts'
 
 export function registerLiveAdvisorIpcHandlers(): void {
   ipcMain.handle('live-advisor-get-key-status', () => getLiveAdvisorKeyStatus())
+  ipcMain.handle('live-advisor-get-session', () => getLiveAdvisorSession())
+  ipcMain.handle('live-advisor-get-recap', () => getLiveAdvisorRecap())
 
-  ipcMain.handle('live-advisor-set-api-key', (_event, apiKey: unknown) => setLiveAdvisorApiKey(apiKey))
+  ipcMain.handle('live-advisor-set-api-key', (_event, apiKey: unknown) => {
+    const result = setLiveAdvisorApiKey(apiKey)
+    if (result.success && result.data) notifyAllWindows('live-advisor-key-status-changed', result.data)
+    return result
+  })
 
-  ipcMain.handle('live-advisor-clear-api-key', () => clearLiveAdvisorApiKey())
+  ipcMain.handle('live-advisor-clear-api-key', () => {
+    const result = clearLiveAdvisorApiKey()
+    if (result.success && result.data) notifyAllWindows('live-advisor-key-status-changed', result.data)
+    return result
+  })
 
   ipcMain.handle(
     'live-advisor-get-match-snapshot',
@@ -22,6 +33,6 @@ export function registerLiveAdvisorIpcHandlers(): void {
   )
 
   ipcMain.handle('live-advisor-analyze', (_event, options?: LiveAdvisorAnalyzeOptions) =>
-    analyzeLiveMatch(options ?? {}),
+    analyzeLiveAdvisorManually(options ?? {}),
   )
 }

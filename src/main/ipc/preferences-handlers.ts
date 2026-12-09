@@ -25,6 +25,7 @@ const RENDERER_STORE_KEYS = new Set<AppStoreKey>([
   'augments.showTopOverlay',
   'augments.showSidePanel',
   'postGameShare.autoShow',
+  'liveAdvisor.autoAnalyze',
 ])
 
 function assertRendererStoreKey(key: unknown): asserts key is AppStoreKey {
@@ -63,6 +64,7 @@ export function registerPreferencesIpcHandlers(): void {
 
   ipcMain.handle('store-set', async (_event, key: unknown, value: unknown) => {
     assertRendererStoreKey(key)
+    if (key === 'liveAdvisor.autoAnalyze' && typeof value !== 'boolean') throw new Error('Expected a boolean')
     const previous = store.get(key)
     store.set(key, value)
     if (key.startsWith('championInsight.')) {
