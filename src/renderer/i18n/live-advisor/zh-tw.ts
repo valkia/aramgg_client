@@ -19,7 +19,7 @@ export const liveAdvisorZhTW = {
   keySaved: 'API Key 已安全儲存',
   keyCleared: '已清除本機 API Key',
   testPassed: '連線成功（{latency}ms · {patch} · 剩餘額度 {remaining}）',
-  privacyNote: '設定 Key 後，死亡或出現待選增幅裝置時自動分析。每次成功消耗 2 credits，僅傳送匿名英雄、裝備、增幅裝置 ID 和對局資料。',
+  privacyNote: '設定 Key 後，死亡或出現待選增幅裝置時自動分析。每次成功消耗 3 credits，僅傳送匿名英雄、裝備、增幅裝置 ID 和對局資料。',
   updatedBy: '{event}時更新',
   triggers: { 'match-start': '開局', death: '死亡', respawn: '復活回溫泉', augments: '偵測到待選增幅裝置', manual: '手動分析' },
   localCandidates: '候選增幅裝置 · 本英雄勝率',

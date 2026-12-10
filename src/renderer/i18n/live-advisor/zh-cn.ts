@@ -19,7 +19,7 @@ export const liveAdvisorZhCN = {
   keySaved: 'API Key 已安全保存',
   keyCleared: '已清除本地 API Key',
   testPassed: '连接成功（{latency}ms · {patch} · 剩余额度 {remaining}）',
-  privacyNote: '配置 Key 后，死亡或出现待选海克斯时自动分析。每次成功消耗 2 credits，仅发送匿名英雄、装备、海克斯 ID 和对局数据。',
+  privacyNote: '配置 Key 后，死亡或出现待选海克斯时自动分析。每次成功消耗 3 credits，仅发送匿名英雄、装备、海克斯 ID 和对局数据。',
   updatedBy: '{event}时更新',
   triggers: { 'match-start': '开局', death: '死亡', respawn: '复活回泉水', augments: '检测到海克斯候选', manual: '手动分析' },
   localCandidates: '候选海克斯 · 本英雄胜率',

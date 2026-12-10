@@ -216,7 +216,7 @@ async function runConnectionTest() {
 function openDeveloperPortal() {
   if (!hasElectronAPI()) return
   const portalLocale = locale.value === 'en-US' ? 'en' : locale.value
-  void electronAPI.shell.openExternal(`${status.value.apiOrigin}/developer.html?locale=${portalLocale}`)
+  void electronAPI.shell.openExternal(`${status.value.apiOrigin}/developer.html?locale=${portalLocale}&source=client`)
 }
 
 onMounted(() => {

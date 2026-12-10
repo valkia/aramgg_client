@@ -19,7 +19,7 @@ export const liveAdvisorEnUS = {
   keySaved: 'API key saved securely',
   keyCleared: 'Local API key cleared',
   testPassed: 'Connected ({latency}ms · {patch} · {remaining} credits left)',
-  privacyNote: 'With a key saved, analysis runs on death or when augment choices appear. Each successful request costs 2 credits and sends only anonymous champion, item, and augment IDs and match stats.',
+  privacyNote: 'With a key saved, analysis runs on death or when augment choices appear. Each successful request costs 3 credits and sends only anonymous champion, item, and augment IDs and match stats.',
   updatedBy: 'Updated on {event}',
   triggers: { 'match-start': 'Match start', death: 'Death', respawn: 'Respawn at base', augments: 'Augment choices detected', manual: 'Manual analysis' },
   localCandidates: 'Augment choices · Champion win rates',

@@ -1,262 +1,287 @@
 <template>
-    <div class="config-card">
-        <div class="card-header">
-            <Radar class="card-icon" />
-            <h3 class="card-title">{{ t('monitor.title') }}</h3>
-            <div class="monitor-status" :class="{ 'status-active': isMonitoring }">
-                <span class="status-dot"></span>
-                {{ isMonitoring ? t('monitor.monitoring') : t('monitor.stopped') }}
-            </div>
-        </div>
-        <div class="card-content">
-            <div class="monitor-controls">
-                <Button
-                    :class="['toggle-btn', isMonitoring ? 'toggle-active' : 'toggle-inactive']"
-                    @click="toggleChampionMonitor"
-                >
-                    <Square v-if="isMonitoring" class="btn-icon" />
-                    <Play v-else class="btn-icon" />
-                    {{ isMonitoring ? t('monitor.stop') : t('monitor.start') }}
-                </Button>
-                <Button class="toggle-btn toggle-inactive" :disabled="!selectedChampionId || openingGuide" @click="openCurrentGuide">
-                    {{ t('monitor.openGuide') }}
-                </Button>
-                <Button v-if="phase === 'InProgress'" class="toggle-btn toggle-inactive"
-                    :disabled="!selectedChampionId || openingGuide" @click="openCurrentGuide('quick')">
-                    {{ t('inGameGuide.title') }}
-                </Button>
-                <Button class="toggle-btn toggle-inactive" v-if="tabStatus.supported" @click="toggleTabGuide()">
-                    {{ t(tabStatus.enabled ? 'monitor.disableTab' : 'monitor.enableTab') }}
-                </Button>
-            </div>
-            <Button v-if="tabStatus.enabled && !tabStatus.authorized" @click="toggleTabGuide(true)">{{ t('monitor.authorizeTab') }}</Button>
-            <p v-if="tabStatus.supported">{{ t('monitor.tabHint') }}</p>
-            <p v-if="guideMessage" role="status">{{ guideMessage }}</p>
-
-            <!-- 状态信息 -->
-            <div v-if="selectedChampionId || lastChampionId" class="champion-info">
-                <div v-if="selectedChampionId" class="info-item">
-                    <span class="info-label">{{ t('monitor.currentSelection') }}</span>
-                    <span class="info-value">{{ t('monitor.championId', { id: selectedChampionId }) }}</span>
-                </div>
-                <div v-if="lastChampionId" class="info-item">
-                    <span class="info-label">{{ t('monitor.lastDetected') }}</span>
-                    <span class="info-value">{{ t('monitor.championId', { id: lastChampionId }) }}</span>
-                </div>
-            </div>
-        </div>
+  <div class="config-card">
+    <div class="card-header">
+      <Radar class="card-icon" />
+      <h3 class="card-title">{{ t('monitor.title') }}</h3>
+      <button
+        type="button"
+        class="monitor-toggle-pill"
+        :class="{ 'status-active': isMonitoring }"
+        :title="isMonitoring ? t('monitor.stop') : t('monitor.start')"
+        @click="toggleChampionMonitor"
+      >
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>{{ isMonitoring ? t('monitor.monitoring') : t('monitor.stopped') }}</span>
+      </button>
     </div>
+
+    <div class="card-content gap-2.5">
+      <div v-if="activeChampionId || fallbackChampionId" class="champion-hero-row">
+        <img
+          v-if="displayChampionId && !iconFailed"
+          :src="getChampionSquareIconUrl(displayChampionId)"
+          :alt="displayChampionName"
+          class="h-10 w-10 shrink-0 rounded-md border border-[var(--lol-border)] bg-[#08121c] object-cover"
+          @error="iconFailed = true"
+        />
+        <div
+          v-else
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[var(--lol-border-soft)] bg-[#08121c] text-xs font-bold text-[var(--lol-gold-2)]"
+        >
+          #{{ displayChampionId }}
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-[11px] text-[var(--lol-muted)]">
+            {{ activeChampionId ? t('monitor.currentSelection') : t('monitor.lastDetected') }}
+          </div>
+          <div class="truncate text-sm font-bold text-[var(--lol-ivory)]">
+            {{ displayChampionName }}
+          </div>
+        </div>
+      </div>
+
+      <div class="monitor-controls">
+        <button
+          type="button"
+          class="toggle-btn toggle-primary"
+          :disabled="!selectedChampionId || openingGuide"
+          @click="openCurrentGuide()"
+        >
+          {{ t('monitor.openGuide') }}
+        </button>
+        <button
+          v-if="phase === 'InProgress'"
+          type="button"
+          class="toggle-btn toggle-inactive"
+          :disabled="!selectedChampionId || openingGuide"
+          @click="openCurrentGuide('quick')"
+        >
+          {{ t('inGameGuide.title') }}
+        </button>
+        <button
+          v-if="tabStatus.supported"
+          type="button"
+          class="toggle-btn toggle-inactive"
+          @click="toggleTabGuide()"
+        >
+          {{ t(tabStatus.enabled ? 'monitor.disableTab' : 'monitor.enableTab') }}
+        </button>
+      </div>
+
+      <button v-if="tabStatus.enabled && !tabStatus.authorized" type="button" class="toggle-btn toggle-inactive" @click="toggleTabGuide(true)">
+        {{ t('monitor.authorizeTab') }}
+      </button>
+      <p v-if="tabStatus.supported" class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">
+        {{ t('monitor.tabHint') }}
+      </p>
+      <p v-if="guideMessage" class="m-0 text-[11px] text-[var(--lol-gold-2)]" role="status">
+        {{ guideMessage }}
+      </p>
+    </div>
+  </div>
 </template>
 
-<script setup>
-import { ref, onBeforeUnmount, onMounted } from 'vue'
-import { Button } from '@/components/ui/button'
-import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
-import { Play, Radar, Square } from 'lucide-vue-next'
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Radar } from 'lucide-vue-next'
+import type { ChampionMonitorState, GameflowPhase } from '../../shared/ipc-contract.ts'
+import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
+import { getChampionSquareIconUrl } from '../service/cdn'
+import { championNameRegistry } from '../services/champion-rankings.ts'
 
 const { t } = useI18n()
 const openingGuide = ref(false)
 const guideMessage = ref('')
 const tabStatus = ref({ supported: false, enabled: false, authorized: false })
-async function openCurrentGuide(presentation) {
-    openingGuide.value = true
-    guideMessage.value = ''
-    try {
-        const result = await electronAPI.windows.showCurrentChampion(presentation === 'quick' ? 'quick' : undefined)
-        if (!result.success) guideMessage.value = t('monitor.guideUnavailable')
-    } catch { guideMessage.value = t('monitor.guideUnavailable') }
-    finally { openingGuide.value = false }
-}
-async function refreshTabStatus() {
-    try { if (hasElectronAPI()) tabStatus.value = await electronAPI.windows.getTabGuideStatus() }
-    catch { guideMessage.value = t('monitor.guideUnavailable') }
-}
-async function toggleTabGuide(enable = !tabStatus.value.enabled) {
-    try {
-        tabStatus.value = await electronAPI.windows.setTabGuideEnabled(enable)
-        guideMessage.value = enable && !tabStatus.value.authorized ? t('monitor.tabPermission') : ''
-    } catch { guideMessage.value = t('monitor.guideUnavailable') }
-}
 const isMonitoring = ref(false)
-const phase = ref(null)
-const selectedChampionId = ref(null)
-const lastChampionId = ref(null)
-let unsubscribe = null
+const phase = ref<GameflowPhase | null>(null)
+const selectedChampionId = ref<number | null>(null)
+const lastChampionId = ref<number | null>(null)
+const iconFailed = ref(false)
+let unsubscribe: (() => void) | null = null
 let generation = 0
 let lastRevision = -1
 
-function applyState(state, currentGeneration) {
-    if (!isMonitoring.value || generation !== currentGeneration || state.revision < lastRevision) return
-    lastRevision = state.revision
-    phase.value = state.phase
-    selectedChampionId.value = state.selectedChampionId
-    lastChampionId.value = state.lastChampionId
+const activeChampionId = computed(() => selectedChampionId.value)
+const fallbackChampionId = computed(() => lastChampionId.value)
+const displayChampionId = computed(() => selectedChampionId.value ?? lastChampionId.value)
+const displayChampionName = computed(() => {
+  const id = displayChampionId.value
+  if (!id) return ''
+  return championNameRegistry.value[id] || t('monitor.championId', { id })
+})
+
+watch(displayChampionId, () => {
+  iconFailed.value = false
+})
+
+async function openCurrentGuide(presentation?: 'quick') {
+  openingGuide.value = true
+  guideMessage.value = ''
+  try {
+    const result = await electronAPI.windows.showCurrentChampion(presentation === 'quick' ? 'quick' : undefined)
+    if (!result.success) guideMessage.value = t('monitor.guideUnavailable')
+  } catch {
+    guideMessage.value = t('monitor.guideUnavailable')
+  } finally {
+    openingGuide.value = false
+  }
+}
+
+async function refreshTabStatus() {
+  try {
+    if (hasElectronAPI() && typeof electronAPI.windows?.getTabGuideStatus === 'function') {
+      tabStatus.value = await electronAPI.windows.getTabGuideStatus()
+    }
+  } catch {
+    guideMessage.value = t('monitor.guideUnavailable')
+  }
+}
+
+async function toggleTabGuide(enable = !tabStatus.value.enabled) {
+  try {
+    tabStatus.value = await electronAPI.windows.setTabGuideEnabled(enable)
+    guideMessage.value = enable && !tabStatus.value.authorized ? t('monitor.tabPermission') : ''
+  } catch {
+    guideMessage.value = t('monitor.guideUnavailable')
+  }
+}
+
+function applyState(state: ChampionMonitorState, currentGeneration: number) {
+  if (!isMonitoring.value || generation !== currentGeneration || state.revision < lastRevision) return
+  lastRevision = state.revision
+  phase.value = state.phase
+  selectedChampionId.value = state.selectedChampionId
+  lastChampionId.value = state.lastChampionId
 }
 
 async function startChampionMonitor() {
-    if (isMonitoring.value || !hasElectronAPI()) return
-    isMonitoring.value = true
-    const currentGeneration = ++generation
-    unsubscribe = electronAPI.events.on('champion-monitor-changed', (state) => {
-        applyState(state, currentGeneration)
-    })
-
-    try {
-        const state = await electronAPI.lcu.getChampionMonitorState()
-        applyState(state, currentGeneration)
-    } catch (error) {
-        console.warn('Failed to read champion monitor state:', error)
-    }
+  if (isMonitoring.value || !hasElectronAPI()) return
+  isMonitoring.value = true
+  const currentGeneration = ++generation
+  unsubscribe = electronAPI.events.on('champion-monitor-changed', (state) => {
+    applyState(state, currentGeneration)
+  })
+  try {
+    const state = await electronAPI.lcu.getChampionMonitorState()
+    applyState(state, currentGeneration)
+  } catch (error) {
+    console.warn('Failed to read champion monitor state:', error)
+  }
 }
 
 function stopChampionMonitor() {
-    isMonitoring.value = false
-    generation += 1
-    unsubscribe?.()
-    unsubscribe = null
+  isMonitoring.value = false
+  generation += 1
+  unsubscribe?.()
+  unsubscribe = null
 }
 
 function toggleChampionMonitor() {
-    if (isMonitoring.value) stopChampionMonitor()
-    else void startChampionMonitor()
+  if (isMonitoring.value) stopChampionMonitor()
+  else void startChampionMonitor()
 }
 
-onMounted(() => { void startChampionMonitor(); void refreshTabStatus(); window.addEventListener('focus', refreshTabStatus) })
-onBeforeUnmount(() => { stopChampionMonitor(); window.removeEventListener('focus', refreshTabStatus) })
+onMounted(() => {
+  void startChampionMonitor()
+  void refreshTabStatus()
+  window.addEventListener('focus', refreshTabStatus)
+})
+
+onBeforeUnmount(() => {
+  stopChampionMonitor()
+  window.removeEventListener('focus', refreshTabStatus)
+})
 </script>
 
 <style scoped>
-.monitor-status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    background: rgba(4, 15, 24, 0.42);
-    border: 1px solid var(--lol-border-soft);
-    border-radius: 4px;
-    font-size: 12px;
-    color: var(--lol-muted);
+.monitor-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  background: rgba(4, 15, 24, 0.55);
+  border: 1px solid var(--lol-border-soft);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--lol-muted);
+  cursor: pointer;
 }
 
-.monitor-status.status-active {
-    background: rgba(194, 156, 109, 0.12);
-    border-color: rgba(194, 156, 109, 0.28);
-    color: var(--lol-primary-2);
+.monitor-toggle-pill.status-active {
+  background: rgba(84, 216, 132, 0.1);
+  border-color: rgba(84, 216, 132, 0.32);
+  color: #8eeab0;
 }
 
 .status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--lol-faint);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lol-faint);
 }
 
 .status-active .status-dot {
-    background: var(--lol-primary-2);
-    box-shadow: 0 0 8px rgba(194, 156, 109, 0.72);
-    animation: blink 1.5s infinite;
+  background: var(--lol-success);
+  box-shadow: 0 0 6px rgba(84, 216, 132, 0.72);
 }
 
-@keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.4; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .status-active .status-dot {
-        animation: none;
-    }
+.champion-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--lol-border-soft);
+  background: rgba(4, 15, 24, 0.45);
 }
 
 .monitor-controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .toggle-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-width: 0;
-    flex: 1 1 auto;
-    padding: 9px 8px;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 700;
-    transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 0.16s ease;
 }
 
-.btn-icon {
-    width: 15px;
-    height: 15px;
+.toggle-primary {
+  background: linear-gradient(135deg, rgba(215, 182, 118, 0.24), rgba(180, 138, 82, 0.16));
+  border-color: rgba(226, 194, 122, 0.42);
+  color: var(--lol-gold-2);
+}
+
+.toggle-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, rgba(215, 182, 118, 0.34), rgba(180, 138, 82, 0.24));
 }
 
 .toggle-inactive {
-    background: rgba(194, 156, 109, 0.16);
-    border-color: rgba(194, 156, 109, 0.34);
-    color: var(--lol-primary-2);
+  background: rgba(18, 29, 40, 0.85);
+  border-color: var(--lol-border-soft);
+  color: var(--lol-ivory);
 }
 
-.toggle-inactive:hover {
-    background: rgba(194, 156, 109, 0.24);
-    transform: translateY(-1px);
-    box-shadow: 0 0 18px rgba(194, 156, 109, 0.14);
+.toggle-inactive:hover:not(:disabled) {
+  border-color: var(--lol-border);
+  background: rgba(28, 42, 57, 0.92);
 }
 
-.toggle-active {
-    background: rgba(255, 180, 171, 0.12);
-    border-color: rgba(255, 180, 171, 0.34);
-    color: #ffb4ab;
-}
-
-.toggle-active:hover {
-    background: rgba(255, 180, 171, 0.18);
-    transform: translateY(-1px);
-    box-shadow: 0 10px 24px rgba(255, 180, 171, 0.12);
-}
-
-.champion-info {
-    margin-top: 12px;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-}
-
-.info-item {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px;
-    background: rgba(4, 15, 24, 0.42);
-    border: 1px solid var(--lol-border-soft);
-    border-radius: 4px;
-    min-width: 0;
-}
-
-.info-label {
-    font-size: 12px;
-    color: var(--lol-faint);
-    text-transform: uppercase;
-    letter-spacing: 0;
-}
-
-.info-value {
-    font-size: 14px;
-    font-weight: 700;
-    color: var(--lol-ivory);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-    .champion-info {
-        grid-template-columns: 1fr;
-    }
+.toggle-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 </style>

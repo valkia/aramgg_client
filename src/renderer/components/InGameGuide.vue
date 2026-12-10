@@ -91,13 +91,14 @@ const groups = computed(() => [{ rarity: 'kSilver', label: 'silver' }, { rarity:
 .quick-guide {
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(20, 28, 35, 0.95);
-  color: #eaf0f3;
+  border: 1px solid var(--lol-border-soft);
+  border-radius: 8px;
+  background: linear-gradient(155deg, rgba(18, 28, 40, 0.94), rgba(9, 14, 21, 0.97));
+  color: var(--lol-ivory);
 }
 
 .quick-guide h3 {
-  color: #a2b2bc;
+  color: var(--lol-gold-2);
 }
 
 .quick-guide section {

@@ -30,13 +30,13 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
 
 describe('main section navigation and connection status', () => {
   it.each([
-    ['zh-CN', '主页', '战绩', '英雄', '未连接', '选择英雄'],
-    ['en-US', 'Home', 'History', 'Champions', 'Disconnected', 'Champion select'],
-    ['zh-TW', '首頁', '戰績', '英雄', '未連線', '選擇英雄'],
-  ] as const)('keeps every section available offline and localizes real phases in %s', async (locale, home, history, champions, disconnected, selecting) => {
+    ['zh-CN', '主页', '战绩', '英雄', '设置', '未连接', '选择英雄'],
+    ['en-US', 'Home', 'History', 'Champions', 'Settings', 'Disconnected', 'Champion select'],
+    ['zh-TW', '首頁', '戰績', '英雄', '設定', '未連線', '選擇英雄'],
+  ] as const)('keeps every section available offline and localizes real phases in %s', async (locale, home, history, champions, settings, disconnected, selecting) => {
     const view = render(locale)
     await flushPromises()
-    expect(view.findAll('[role="tab"]').map(tab => tab.text())).toEqual([home, history, champions])
+    expect(view.findAll('[role="tab"]').map(tab => tab.text())).toEqual([home, history, champions, settings])
     expect(view.text()).toContain(disconnected)
     expect(view.findAll('[role="tab"]').every(tab => tab.attributes('disabled') === undefined)).toBe(true)
     emit(state('connected', 'ChampSelect', 2))
@@ -55,19 +55,19 @@ describe('main section navigation and connection status', () => {
     const view = render()
     await flushPromises()
     const tabs = view.findAll('[role="tab"]')
-    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['0', '-1', '-1'])
+    expect(tabs.map(tab => tab.attributes('tabindex'))).toEqual(['0', '-1', '-1', '-1'])
     await tabs[0].trigger('keydown', { key: 'ArrowLeft' })
-    expect(document.activeElement).toBe(tabs[2].element)
-    expect(tabs[2].attributes('aria-selected')).toBe('true')
-    expect(tabs[2].attributes('aria-controls')).toBe('main-panel-champions')
-    await tabs[2].trigger('keydown', { key: 'Home' })
+    expect(document.activeElement).toBe(tabs[3].element)
+    expect(tabs[3].attributes('aria-selected')).toBe('true')
+    expect(tabs[3].attributes('aria-controls')).toBe('main-panel-settings')
+    await tabs[3].trigger('keydown', { key: 'Home' })
     expect(document.activeElement).toBe(tabs[0].element)
     expect(tabs[0].attributes('id')).toBe('main-tab-home')
     expect(tabs[0].attributes('aria-controls')).toBe('main-panel-home')
     expect(tabs[0].attributes('aria-selected')).toBe('true')
     await tabs[0].trigger('keydown', { key: 'End' })
-    expect(document.activeElement).toBe(tabs[2].element)
-    await tabs[2].trigger('keydown', { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[3].element)
+    await tabs[3].trigger('keydown', { key: 'ArrowRight' })
     expect(document.activeElement).toBe(tabs[0].element)
     await tabs[1].trigger('click')
     expect(tabs[1].attributes('aria-selected')).toBe('true')

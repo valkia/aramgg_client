@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { RefreshCw, Trophy, UserRound } from 'lucide-vue-next'
 import type { ChampionRankingEntry, ChampionRankings } from '../../shared/ipc-contract.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
-import { filterChampionRankings, sortChampionRankings, type ChampionSortKey, type ChampionSortDirection } from '../services/champion-rankings.ts'
+import { filterChampionRankings, publishChampionNames, sortChampionRankings, type ChampionSortKey, type ChampionSortDirection } from '../services/champion-rankings.ts'
 
 const { t, locale } = useI18n()
 const data = ref<ChampionRankings | null>(null)
@@ -80,6 +80,7 @@ async function load(): Promise<void> {
       return
     }
     data.value = result.data
+    publishChampionNames(result.data.champions)
   } catch (error) {
     if (!active || sequence !== requestSequence || requestedLocale !== locale.value) return
     errorKey.value = error instanceof Error && error.message === 'api-unavailable'

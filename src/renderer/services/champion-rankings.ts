@@ -1,7 +1,20 @@
+import { ref } from 'vue'
 import type { ChampionRankingEntry } from '../../shared/ipc-contract.ts'
 
 export type ChampionSortKey = 'tier' | 'winRate' | 'pickRate'
 export type ChampionSortDirection = 'ascending' | 'descending'
+
+export const championNameRegistry = ref<Record<number, string>>({})
+
+export function publishChampionNames(rows: ChampionRankingEntry[]): void {
+  const next: Record<number, string> = {}
+  for (const row of rows) {
+    if (row.championId && (row.name || row.alias)) {
+      next[row.championId] = row.name || row.alias
+    }
+  }
+  championNameRegistry.value = next
+}
 
 const searchText = (value: string): string => value.normalize('NFKC').toLocaleLowerCase().trim()
 

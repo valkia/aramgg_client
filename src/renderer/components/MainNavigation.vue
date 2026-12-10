@@ -28,7 +28,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { History, Home, Trophy } from 'lucide-vue-next'
+import { History, Home, Settings, Trophy } from 'lucide-vue-next'
 import { useLcuConnectionState } from '../composables/use-lcu-connection-state.ts'
 
 const props = defineProps<{ modelValue: string }>()
@@ -36,7 +36,10 @@ const emit = defineEmits<{ 'update:modelValue': [section: string] }>()
 const { t } = useI18n()
 const state = useLcuConnectionState()
 const sections = [
-  { id: 'home', icon: Home }, { id: 'history', icon: History }, { id: 'champions', icon: Trophy },
+  { id: 'home', icon: Home },
+  { id: 'history', icon: History },
+  { id: 'champions', icon: Trophy },
+  { id: 'settings', icon: Settings },
 ]
 const connectionHint = computed(() => t(`mainNavigation.${state.value.connection === 'disconnected'
   ? 'offline' : state.value.connection === 'checking' ? 'checkingHint' : 'unavailableHint'}`))
@@ -55,18 +58,18 @@ function navigate(event: KeyboardEvent, index: number) {
 </script>
 
 <style scoped>
-.main-navigation { position: relative; z-index: 1; flex: 0 0 auto; border-bottom: 1px solid var(--lol-border-soft); background: linear-gradient(145deg, rgba(23, 31, 40, 0.96), rgba(11, 17, 23, 0.98)); }
-.section-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 8px 12px 0; }
-.section-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 38px; padding: 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--lol-muted); font-size: 12px; cursor: pointer; }
-.section-tabs button svg { width: 15px; height: 15px; flex: 0 0 auto; }
+.main-navigation { position: relative; z-index: 1; flex: 0 0 auto; border-bottom: 1px solid var(--lol-border-soft); background: linear-gradient(145deg, rgba(19, 28, 39, 0.96), rgba(9, 14, 20, 0.98)); }
+.section-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 8px 10px 0; }
+.section-tabs button { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 34px; padding: 5px 4px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--lol-muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.section-tabs button svg { width: 14px; height: 14px; flex: 0 0 auto; }
 .section-tabs button:hover { color: var(--lol-ivory); background: rgba(194, 156, 109, 0.08); }
-.section-tabs button[aria-selected='true'] { color: var(--lol-gold-2); border-color: var(--lol-border); background: linear-gradient(145deg, rgba(31, 43, 53, 0.72), rgba(17, 29, 38, 0.64)); box-shadow: inset 0 0 12px rgba(194, 156, 109, 0.04); }
+.section-tabs button[aria-selected='true'] { color: var(--lol-gold-2); border-color: var(--lol-border); background: linear-gradient(145deg, rgba(35, 31, 24, 0.85), rgba(16, 24, 34, 0.88)); box-shadow: inset 0 1px 0 rgba(226, 194, 122, 0.14); }
 .section-tabs button:focus-visible { outline: 2px solid var(--lol-gold-2); outline-offset: 2px; }
-.connection-status { padding: 9px 16px 10px; color: var(--lol-muted); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
-.connection-heading { display: flex; align-items: center; flex-wrap: wrap; column-gap: 7px; row-gap: 2px; }
+.connection-status { padding: 7px 14px 8px; color: var(--lol-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.connection-heading { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px; }
 .connection-heading strong { color: var(--lol-ivory); font-weight: 600; }
-.connection-phase { margin-left: auto; color: var(--lol-gold-2); }
+.connection-phase { margin-left: auto; border-radius: 999px; border: 1px solid rgba(200, 169, 106, 0.28); background: rgba(200, 169, 106, 0.1); padding: 1px 8px; font-size: 10px; font-weight: 600; color: var(--lol-gold-2); }
 .connection-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--lol-muted); }
-[data-connection='connected'] .connection-dot { background: var(--lol-success); }
-.connection-status p { margin: 3px 0 0 13px; }
+[data-connection='connected'] .connection-dot { background: var(--lol-success); box-shadow: 0 0 6px rgba(84, 216, 132, 0.65); }
+.connection-status p { margin: 2px 0 0 12px; font-size: 10px; color: var(--lol-faint); }
 </style>

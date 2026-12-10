@@ -264,7 +264,7 @@ async function runAnalyze(useSampleMatch: boolean) {
 function openDeveloperPortal() {
   if (!hasElectronAPI()) return
   const portalLocale = locale.value === 'en-US' ? 'en' : locale.value
-  void electronAPI.shell.openExternal(`${keyStatus.value.apiOrigin}/developer.html?locale=${portalLocale}`)
+  void electronAPI.shell.openExternal(`${keyStatus.value.apiOrigin}/developer.html?locale=${portalLocale}&source=client`)
 }
 
 watch(() => props.championId, () => {

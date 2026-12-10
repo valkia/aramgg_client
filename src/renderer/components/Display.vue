@@ -5,6 +5,7 @@
                 <div class="brand-lockup">
                     <Cpu class="brand-icon" />
                     <h1>{{ t('display.brand') }}</h1>
+                    <span v-if="versionInfo?.gamePatch" class="title-patch-pill">LOL {{ versionInfo.gamePatch }}</span>
                 </div>
                 <div class="window-controls">
                     <button class="window-control" type="button" :title="t('common.hide')" @click="hideMainWindow">
@@ -34,11 +35,60 @@
                 v-show="activeSection === 'home'" id="main-panel-home"
                 class="hex-scroll" role="tabpanel" aria-labelledby="main-tab-home" tabindex="0"
             >
+                <div class="home-overview-bar">
+                    <div class="min-w-0">
+                        <span class="section-kicker">{{ t('display.runningStatus') }}</span>
+                        <div class="home-overview-heading">
+                            <h2>{{ t('mainNavigation.home') }}</h2>
+                            <span class="home-version-meta">v{{ clientVersionLabel }} · {{ dataLocaleStatusLabel }}</span>
+                        </div>
+                    </div>
+                    <div class="home-overview-actions">
+                        <button
+                            v-if="showInstallUpdateAction"
+                            class="update-action accent"
+                            type="button"
+                            :title="installUpdateTitle"
+                            :disabled="!canInstallUpdate"
+                            @click="installAppUpdate"
+                        >
+                            <RotateCw class="update-action-icon" />
+                        </button>
+                        <button
+                            v-else-if="showManualDownloadLink"
+                            class="update-action accent"
+                            type="button"
+                            :title="t('display.openDownload')"
+                            @click="openDownloadUrl"
+                        >
+                            <Download class="update-action-icon" />
+                        </button>
+                        <button
+                            class="update-action"
+                            type="button"
+                            :title="t('mainNavigation.settings')"
+                            :aria-label="t('mainNavigation.settings')"
+                            @click="activeSection = 'settings'"
+                        >
+                            <Settings class="update-action-icon" />
+                        </button>
+                    </div>
+                </div>
+
+                <ChampionMonitor />
+                <LiveAdvisorRecap />
+                <LiveAdvisorConfig />
+            </main>
+
+            <main
+                v-show="activeSection === 'settings'" id="main-panel-settings"
+                class="hex-scroll" role="tabpanel" aria-labelledby="main-tab-settings" tabindex="0"
+            >
                 <div class="status-strip">
                     <div class="status-header">
                         <div>
                             <span class="section-kicker">{{ t('display.runningStatus') }}</span>
-                            <h2>{{ t('mainNavigation.home') }}</h2>
+                            <h2>{{ t('mainNavigation.settings') }}</h2>
                         </div>
                         <Select
                             v-model="selectedLocale"
@@ -219,12 +269,9 @@
                 </div>
 
                 <ItemSetInstaller />
-                <LiveAdvisorConfig />
-                <LiveAdvisorRecap />
                 <OverlayPreferences
                     @post-game-auto-show-changed="setPostGameShareAutoShowEnabled"
                 />
-                <ChampionMonitor />
 
                 <details class="dev-tools">
                 <summary class="dev-tools-summary">
@@ -300,18 +347,20 @@
                     <LiveAdvisorRecap v-if="showRecapPreview" id="post-game-recap-preview" preview />
                 </section>
                 </details>
+            </main>
+            </div>
 
-                <div
-                    v-if="testStatus"
-                    class="test-status"
-                    :class="testStatus.type"
-                    :role="testStatus.type === 'error' ? 'alert' : 'status'"
-                >
-                    {{ testStatus.message }}
-                </div>
+            <div
+                v-if="testStatus"
+                class="test-status test-status-dock"
+                :class="testStatus.type"
+                :role="testStatus.type === 'error' ? 'alert' : 'status'"
+            >
+                {{ testStatus.message }}
+            </div>
+
             <footer class="hex-footer">
                 <p>
-                    {{ t('display.brand') }} v{{ clientVersionLabel }} -
                     <a class="footer-link" :href="ARAMGG_HOME_URL" @click.prevent="openAramggHome">
                         {{ ARAMGG_HOME_LABEL }}
                     </a>
@@ -323,9 +372,7 @@
                     <a class="footer-link" :href="DATA_API_URL" @click.prevent="openDataApi">
                         {{ DATA_API_LABEL }}
                     </a>
-                </p>
-                <p class="footer-feedback">
-                    {{ t('display.feedback') }}
+                    <span class="footer-separator">·</span>
                     <button class="footer-link footer-action" type="button" @click="openFeedbackWidget">
                         {{ t('feedback.button') }}
                     </button>
@@ -339,8 +386,6 @@
                     </button>
                 </p>
             </footer>
-            </main>
-            </div>
 
             <div v-if="showQuitConfirm" class="app-modal-overlay" @click.self="cancelQuitApp" @keydown.esc.stop="cancelQuitApp">
                 <section class="app-modal" role="dialog" aria-modal="true" aria-labelledby="quit-title">
@@ -467,6 +512,7 @@ import {
     RotateCw,
     Save,
     ScrollText,
+    Settings,
     Share2,
     Sparkles,
     Target,
@@ -1147,10 +1193,59 @@ onBeforeUnmount(() => {
 .brand-lockup h1 {
     margin: 0;
     color: var(--lol-primary-2);
-    font-size: 18px;
+    font-size: 17px;
     font-weight: 700;
     line-height: 1.1;
     text-shadow: 0 0 8px rgba(194, 156, 109, 0.36);
+}
+
+.title-patch-pill {
+    padding: 2px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(200, 169, 106, 0.28);
+    background: rgba(200, 169, 106, 0.1);
+    color: var(--lol-gold-2);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.home-overview-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--lol-border-soft);
+    border-radius: 6px;
+    background: linear-gradient(145deg, rgba(25, 36, 48, 0.72), rgba(8, 13, 19, 0.52));
+}
+
+.home-overview-heading {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.home-overview-heading h2 {
+    margin: 0;
+    color: var(--lol-ivory);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.home-version-meta {
+    color: var(--lol-muted);
+    font-size: 11px;
+}
+
+.home-overview-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
 }
 
 .window-controls {
@@ -2098,12 +2193,18 @@ onBeforeUnmount(() => {
     border: 1px solid rgba(255, 180, 171, 0.24);
 }
 
+.test-status-dock {
+    margin: 0 12px 8px;
+    flex: 0 0 auto;
+}
+
 .hex-footer {
     position: relative;
     z-index: 2;
-    padding: 14px 18px 18px;
-    border-top: 1px solid rgba(226, 195, 132, 0.32);
-    background: rgba(42, 54, 64, 0.92);
+    flex: 0 0 auto;
+    padding: 8px 12px;
+    border-top: 1px solid rgba(226, 195, 132, 0.22);
+    background: rgba(11, 17, 24, 0.96);
     text-align: center;
 }
 

@@ -1,6 +1,6 @@
 export const mainNavigationMessages = {
   'zh-CN': {
-    label: '主窗口分区', home: '主页', history: '战绩', champions: '英雄',
+    label: '主窗口分区', home: '主页', history: '战绩', champions: '英雄', settings: '设置',
     client: 'League 客户端', checking: '正在检测连接', connected: '已连接',
     disconnected: '未连接', unavailable: '连接状态暂不可用',
     automatic: '优先自动发现运行中的客户端；游戏目录仅作高级兜底。',
@@ -15,7 +15,7 @@ export const mainNavigationMessages = {
     directory: '游戏目录（高级兜底）',
   },
   'en-US': {
-    label: 'Main sections', home: 'Home', history: 'History', champions: 'Champions',
+    label: 'Main sections', home: 'Home', history: 'History', champions: 'Champions', settings: 'Settings',
     client: 'League client', checking: 'Checking connection', connected: 'Connected',
     disconnected: 'Disconnected', unavailable: 'Connection status unavailable',
     automatic: 'Detects the running client automatically. Game directory is an advanced fallback.',
@@ -30,7 +30,7 @@ export const mainNavigationMessages = {
     directory: 'Game directory (advanced fallback)',
   },
   'zh-TW': {
-    label: '主視窗分區', home: '首頁', history: '戰績', champions: '英雄',
+    label: '主視窗分區', home: '首頁', history: '戰績', champions: '英雄', settings: '設定',
     client: 'League 用戶端', checking: '正在偵測連線', connected: '已連線',
     disconnected: '未連線', unavailable: '連線狀態暫時無法取得',
     automatic: '優先自動偵測執行中的用戶端；遊戲目錄僅作進階備援。',
