@@ -98,8 +98,8 @@ export interface LiveAdvisorRecapDecision {
   gameTimeSeconds: number | null
   gold: number | null
   killsDiff: number | null
-  item: { name: string; reason: string | null } | null
-  augment: { name: string; reason: string | null } | null
+  item: { id?: number | null; name: string; reason: string | null } | null
+  augment: { id?: number | null; name: string; iconUrl?: string | null; rarity?: string | null; reason: string | null } | null
   pickedAugmentId: number | null
 }
 
@@ -113,7 +113,10 @@ export interface LiveAdvisorRecap {
   deaths: number | null
   assists: number | null
   itemIds: number[]
-  augments: { id: number; name: string | null }[]
+  augments: { id: number; name: string | null; iconUrl?: string | null; rarity?: string | null }[]
+  enemyThreats?: string[]
+  enemyAdShare?: number | null
+  enemyApShare?: number | null
   timeline: { trigger: Exclude<LiveAdvisorTrigger, 'manual'>; gameTimeSeconds: number; candidateCount: number }[]
   lastAdvice: { item: string | null; augment: string | null } | null
   decisions?: LiveAdvisorRecapDecision[]

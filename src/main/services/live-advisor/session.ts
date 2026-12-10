@@ -16,9 +16,14 @@ import { notifyAllWindows } from '../../modules/window-manager.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import type { PostGameSharePosterData } from '../post-game-share.ts'
 import {
+  applyAdviceToMatch,
+  buildMatchRecap,
+  mergeFinalStatsIntoRecap,
+  type RecapAugmentMeta,
+} from './helpers/recap-builder.ts'
+import {
   clearPersistedSessionAugments,
-  loadPersistedSessionAugments,
-  savePersistedSessionAugments,
+  syncSnapshotPersistedAugments,
 } from './helpers/session-augments-store.ts'
 import { readLiveAdvisorPlayer } from './live-snapshot.ts'
 import { analyzeLiveMatch, collectLiveAdvisorSnapshot, hasLiveAdvisorApiKey } from './service.ts'
@@ -39,6 +44,10 @@ type Match = {
   timeline: LiveAdvisorRecap['timeline']
   lastAdvice: LiveAdvisorRecap['lastAdvice']
   decisions: LiveAdvisorRecapDecision[]
+  enemyThreats: string[]
+  enemyAdShare: number | null
+  enemyApShare: number | null
+  augmentMeta: Map<number, RecapAugmentMeta>
   recap: LiveAdvisorRecap | null
 }
 
@@ -70,7 +79,14 @@ function publish(update: Partial<LiveAdvisorSessionUpdate>) {
 
 function saveRecap(current: Match) {
   if (!current.recap) return
-  current.recap = { ...current.recap, lastAdvice: current.lastAdvice, decisions: current.decisions.slice() }
+  current.recap = {
+    ...current.recap,
+    lastAdvice: current.lastAdvice,
+    decisions: current.decisions.slice(),
+    ...(current.enemyThreats.length ? { enemyThreats: current.enemyThreats } : {}),
+    ...(current.enemyAdShare != null ? { enemyAdShare: current.enemyAdShare } : {}),
+    ...(current.enemyApShare != null ? { enemyApShare: current.enemyApShare } : {}),
+  }
   try { store.set(RECAP_KEY, current.recap) }
   catch (error) { logger.warn('[live-advisor] recap save failed', (error as Error).message) }
   notifyAllWindows('live-advisor-recap-ready', current.recap)
@@ -79,36 +95,27 @@ function saveRecap(current: Match) {
 export function applyLiveAdvisorFinalStats(data: PostGameSharePosterData, token: Match | null) {
   const recap = match?.recap
   if (!match || token !== match || !recap || data.status !== 'ready' || data.champion.id !== recap.championId) return
-  const augments = data.augments.flatMap(augment => {
-    const id = augment.augmentId ?? augment.id
-    return typeof id === 'number' && id > 0 ? [{ id, name: augment.name || null }] : []
-  })
-  match.recap = {
-    ...recap, outcome: data.result, durationSeconds: data.durationSeconds ?? recap.durationSeconds,
-    kills: data.stats.kills ?? recap.kills, deaths: data.stats.deaths ?? recap.deaths,
-    assists: data.stats.assists ?? recap.assists, augments: augments.length ? augments : recap.augments,
-  }
+  match.recap = mergeFinalStatsIntoRecap(recap, data, match.augmentMeta)
   saveRecap(match)
 }
 
-function finishMatch(current: Match) {
-  const { snapshot, player } = current
-  if (!snapshot || !player || current.recap) return
-  current.recap = {
-    championId: snapshot.summary.myChampionId, championName: snapshot.summary.myChampionName,
-    endedAt: Date.now(), outcome: 'unknown', durationSeconds: player.gameTimeSeconds,
-    kills: player.kills, deaths: player.deaths, assists: player.assists, itemIds: player.itemIds,
-    augments: (snapshot.request.myAugments ?? []).map(id => ({ id, name: null })),
-    timeline: current.timeline, lastAdvice: current.lastAdvice,
+function createEmptyMatch(): Match {
+  return {
+    player: null, candidateKey: '', selection: null, death: null, autoRequestAfter: 0, snapshot: null,
+    timeline: [], lastAdvice: null, decisions: [], enemyThreats: [], enemyAdShare: null, enemyApShare: null,
+    augmentMeta: new Map(), recap: null,
   }
+}
+
+function finishMatch(current: Match) {
+  if (!current.snapshot || !current.player || current.recap) return
+  current.recap = buildMatchRecap({ ...current, snapshot: current.snapshot, player: current.player })
   saveRecap(current)
 }
 
 function detachAugmentEvents() {
-  if (unsubscribeAugmentEvents) {
-    unsubscribeAugmentEvents()
-    unsubscribeAugmentEvents = null
-  }
+  unsubscribeAugmentEvents?.()
+  unsubscribeAugmentEvents = null
 }
 
 export function setLiveAdvisorGameflow(next: GameflowPhase) {
@@ -119,18 +126,12 @@ export function setLiveAdvisorGameflow(next: GameflowPhase) {
   timer = null
   detachAugmentEvents()
   if (wasPlaying && match) finishMatch(match)
-  if (next !== 'InProgress' && next !== 'None') {
-    clearPersistedSessionAugments(store)
-  }
-  if (next === 'ChampSelect' || next === 'GameStart') {
-    match = null
-  }
+  if (next !== 'InProgress' && next !== 'None') clearPersistedSessionAugments(store)
+  if (next === 'ChampSelect' || next === 'GameStart') match = null
   publish({ snapshot: null, trigger: null, result: null, analyzing: false })
   if (next !== 'InProgress') return
-  const current: Match = {
-    player: null, candidateKey: '', selection: null, death: null, autoRequestAfter: 0,
-    snapshot: null, timeline: [], lastAdvice: null, decisions: [], recap: null,
-  }
+
+  const current = createEmptyMatch()
   match = current
   if (typeof autoScreenshotService.onLiveAdvisorAugmentChange === 'function') {
     unsubscribeAugmentEvents = autoScreenshotService.onLiveAdvisorAugmentChange(() => {
@@ -140,20 +141,12 @@ export function setLiveAdvisorGameflow(next: GameflowPhase) {
   schedulePoll(current, 0)
 }
 
-function isCurrent(current: Match): boolean {
-  return current === match && phase === 'InProgress'
-}
+const isCurrent = (current: Match) => current === match && phase === 'InProgress'
 
 function wakePollNow(current: Match) {
   if (!isCurrent(current)) return
-  if (pollInFlight) {
-    pollPending = true
-    return
-  }
-  if (timer) {
-    clearTimeout(timer)
-    timer = null
-  }
+  if (pollInFlight) { pollPending = true; return }
+  if (timer) { clearTimeout(timer); timer = null }
   schedulePoll(current, 0)
 }
 
@@ -197,25 +190,6 @@ function recordTriggers(current: Match, player: Player, candidateIds: number[]):
   return { triggers, candidatesChanged }
 }
 
-function syncPersistedAugments(snapshot: LiveAdvisorMatchSnapshot, gameTimeSeconds: number): LiveAdvisorMatchSnapshot {
-  const championId = snapshot.summary.myChampionId
-  const currentOwned = snapshot.request.myAugments ?? []
-  if (currentOwned.length > 0) {
-    savePersistedSessionAugments(store, { championId, gameTimeSeconds, myAugments: currentOwned })
-    return snapshot
-  }
-  const restored = loadPersistedSessionAugments(store, { championId, gameTimeSeconds })
-  if (restored.length === 0) return snapshot
-  if (typeof autoScreenshotService.restoreSessionSelectedAugments === 'function') {
-    autoScreenshotService.restoreSessionSelectedAugments(restored)
-  }
-  return {
-    ...snapshot,
-    request: { ...snapshot.request, myAugments: restored },
-    summary: { ...snapshot.summary, myAugmentCount: restored.length },
-  }
-}
-
 function canAnalyzeAutomatically(current: Match) {
   return !analysisInFlight && Date.now() >= current.autoRequestAfter &&
     (current.death?.pending || current.selection?.pending) && hasLiveAdvisorApiKey()
@@ -244,7 +218,10 @@ async function poll(current: Match) {
     const rawSnapshot = (await collectLiveAdvisorSnapshot({}, response)).data
     if (!isCurrent(current)) return
     if (rawSnapshot?.source === 'live-client') {
-      const snapshot = syncPersistedAugments(rawSnapshot, player.gameTimeSeconds)
+      const restore = typeof autoScreenshotService.restoreSessionSelectedAugments === 'function'
+        ? (ids: number[]) => autoScreenshotService.restoreSessionSelectedAugments(ids)
+        : undefined
+      const snapshot = syncSnapshotPersistedAugments(store, rawSnapshot, player.gameTimeSeconds, restore)
       current.snapshot = snapshot
       publish({ snapshot, trigger: triggers.at(-1) ?? state.trigger })
     } else if (canAnalyze) return
@@ -278,40 +255,17 @@ async function runAnalysis(
     const result = await analyzeLiveMatch(options, snapshot)
     if (!current || current !== match) return result
     const limiterUnavailable = result.errorCode === 'advisor_rate_limit_unavailable'
+    const retryAfter = result.quota?.retryAfterSeconds
     if (limiterUnavailable || result.errorCode === 'rate_limited') {
-      const retryAfter = result.quota?.retryAfterSeconds
-      const delay = retryAfter && retryAfter > 0 ? retryAfter : limiterUnavailable ? 5 : 30
-      current.autoRequestAfter = Date.now() + delay * 1000
+      current.autoRequestAfter = Date.now() + (retryAfter && retryAfter > 0 ? retryAfter : limiterUnavailable ? 5 : 30) * 1000
     }
-    // The limiter rejects these requests before the server reserves credits.
     if (limiterUnavailable && autoTrigger && !autoTrigger.retried) {
       autoTrigger.retried = true
       autoTrigger.pending = true
     }
     if (result.snapshot?.source === 'live-client') {
       if (result.success && result.data) {
-        const item = result.data.itemRecommendation?.nextItems[0]
-        const augment = result.data.augmentRecommendation?.candidates.find(candidate => candidate.found)
-        current.lastAdvice = {
-          item: item?.name ?? null,
-          augment: augment?.name ?? null,
-        }
-        if (item || augment) {
-          const decision: LiveAdvisorRecapDecision = {
-            trigger,
-            gameTimeSeconds: result.snapshot.summary.gameTimeSeconds ?? null,
-            gold: result.snapshot.summary.gold ?? null,
-            killsDiff: result.snapshot.summary.killsDiff ?? null,
-            item: item ? { name: item.name, reason: item.reasons?.[0] ?? null } : null,
-            augment: augment ? { name: augment.name, reason: augment.reasons?.[0] ?? null } : null,
-            pickedAugmentId: null,
-          }
-          if (augment && selection && result.snapshot.request.candidateAugments?.length) {
-            decision.pickedAugmentId = selection.pickedAugmentId
-            selection.decision = decision
-          }
-          current.decisions = [...current.decisions, decision].slice(-12)
-        }
+        applyAdviceToMatch({ target: current, trigger, snapshot: result.snapshot, data: result.data, selection })
         if (current.recap) saveRecap(current)
       }
       if (!snapshot && (current.snapshot?.capturedAt ?? 0) <= result.snapshot.capturedAt) {

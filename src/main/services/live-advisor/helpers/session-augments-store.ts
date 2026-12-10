@@ -1,4 +1,7 @@
-import { MAX_LIVE_ADVISOR_OWNED_AUGMENTS } from '../../../../shared/live-advisor-types.ts'
+import {
+  MAX_LIVE_ADVISOR_OWNED_AUGMENTS,
+  type LiveAdvisorMatchSnapshot,
+} from '../../../../shared/live-advisor-types.ts'
 
 const STORAGE_KEY = 'liveAdvisor.sessionAugments'
 const MATCH_START_DRIFT_MS = 180_000
@@ -80,5 +83,27 @@ export function clearPersistedSessionAugments(store: KeyValueStoreLike): void {
     else store.set(STORAGE_KEY, null)
   } catch {
     // 忽略清理异常。
+  }
+}
+
+export function syncSnapshotPersistedAugments(
+  store: KeyValueStoreLike,
+  snapshot: LiveAdvisorMatchSnapshot,
+  gameTimeSeconds: number,
+  onRestore?: (ids: number[]) => void,
+): LiveAdvisorMatchSnapshot {
+  const championId = snapshot.summary.myChampionId
+  const currentOwned = snapshot.request.myAugments ?? []
+  if (currentOwned.length > 0) {
+    savePersistedSessionAugments(store, { championId, gameTimeSeconds, myAugments: currentOwned })
+    return snapshot
+  }
+  const restored = loadPersistedSessionAugments(store, { championId, gameTimeSeconds })
+  if (restored.length === 0) return snapshot
+  onRestore?.(restored)
+  return {
+    ...snapshot,
+    request: { ...snapshot.request, myAugments: restored },
+    summary: { ...snapshot.summary, myAugmentCount: restored.length },
   }
 }

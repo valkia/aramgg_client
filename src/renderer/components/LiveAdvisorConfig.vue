@@ -14,7 +14,7 @@
     </div>
 
     <div class="card-content flex flex-col gap-2">
-      <p class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.subtitle') }}</p>
+      <p v-if="!status.configured" class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.subtitle') }}</p>
       <p
         class="m-0 flex items-center gap-1.5 text-xs"
         :class="status.configured ? 'text-[var(--lol-gold-2)]' : 'text-[var(--lol-text)]'"
@@ -24,7 +24,7 @@
         <span>{{ statusDescription }}</span>
       </p>
 
-      <div class="flex gap-1.5">
+      <div v-if="!status.configured || editingKey" class="flex gap-1.5">
         <input
           v-model="apiKeyInput"
           class="h-8 min-w-0 flex-1 rounded border border-[var(--lol-border-soft)] bg-[#060e16]/75 px-2.5 text-xs text-[var(--lol-ivory)] focus:border-[var(--lol-gold-2)] focus:outline-none"
@@ -58,6 +58,16 @@
         </button>
 
         <button
+          v-if="status.configured"
+          class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] bg-[#121d28]/80 px-2.5 text-[11px] text-[var(--lol-text)] hover:border-[var(--lol-gold-2)] hover:text-[var(--lol-ivory)]"
+          type="button"
+          @click="editingKey = !editingKey"
+        >
+          <KeyRound class="h-3 w-3" />
+          {{ editingKey ? t('liveAdvisor.collapseKey') : t('liveAdvisor.changeKey') }}
+        </button>
+
+        <button
           class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] bg-[#121d28]/80 px-2.5 text-[11px] text-[var(--lol-text)] hover:border-[var(--lol-gold-2)] hover:text-[var(--lol-ivory)]"
           type="button"
           @click="openDeveloperPortal"
@@ -67,7 +77,7 @@
         </button>
 
         <button
-          v-if="status.configured"
+          v-if="status.configured && editingKey"
           class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] bg-[#121d28]/80 px-2.5 text-[11px] text-[var(--lol-text)] hover:border-red-400/55 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-45"
           type="button"
           :disabled="saving"
@@ -89,7 +99,9 @@
         {{ feedback.message }}
       </p>
 
-      <p class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.privacyNote') }}</p>
+      <p v-if="!status.configured || editingKey" class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">
+        {{ t('liveAdvisor.privacyNote') }}
+      </p>
     </div>
   </section>
 </template>
@@ -111,6 +123,7 @@ const status = ref<LiveAdvisorKeyStatus>({
   apiOrigin: 'https://data.dtodo.cn',
 })
 const apiKeyInput = ref('')
+const editingKey = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -151,6 +164,7 @@ async function saveKey() {
       return
     }
     apiKeyInput.value = ''
+    editingKey.value = false
     feedback.value = { type: 'success', message: t('liveAdvisor.keySaved') }
   } catch (error) {
     feedback.value = { type: 'error', message: error instanceof Error ? error.message : String(error) }
@@ -160,13 +174,14 @@ async function saveKey() {
 }
 
 async function clearKey() {
-  if (!hasElectronAPI()) return
+  if (!hasLiveAdvisorApi()) return
   saving.value = true
   feedback.value = null
   try {
     const result = await electronAPI.liveAdvisor.clearApiKey()
     if (result.data) status.value = result.data
     apiKeyInput.value = ''
+    editingKey.value = false
     feedback.value = { type: 'success', message: t('liveAdvisor.keyCleared') }
   } finally {
     saving.value = false
@@ -174,7 +189,7 @@ async function clearKey() {
 }
 
 async function runConnectionTest() {
-  if (!hasElectronAPI()) return
+  if (!hasLiveAdvisorApi()) return
   testing.value = true
   feedback.value = null
   try {
