@@ -44,6 +44,7 @@ export type MatchHistoryUploadResult = {
 
 export type MatchHistoryUploaderOptions = {
   clientVersion: string
+  targetGamePatch: string | null
   runtime?: MatchHistoryUploadRuntime
   loadConfig?: () => Promise<ClientConfig>
   fetch?: MatchHistoryUploadFetch
@@ -85,7 +86,7 @@ export async function drainMatchHistoryUploads(
 
   let settings
   try {
-    settings = getUploadSettings(await (options.loadConfig ?? loadDefaultConfig)())
+    settings = getUploadSettings(await (options.loadConfig ?? loadDefaultConfig)(), options.targetGamePatch)
   } catch (error) {
     logger.warn('[match-history] upload config rejected', {
       error: error instanceof Error ? error.message : String(error),

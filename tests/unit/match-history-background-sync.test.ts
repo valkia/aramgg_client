@@ -8,6 +8,7 @@ import {
   getBackgroundCurrentMatchLimit,
   getBackgroundSyncCoalesceCause,
   getMatchHistoryCollectionPolicy,
+  matchHistoryGamePatch,
 } from '../../src/main/services/match-history/collection-policy.ts'
 
 describe('match-history background sync scheduling', () => {
@@ -46,7 +47,16 @@ describe('match-history background sync scheduling', () => {
     expect(BACKGROUND_SYNC_INTERVAL_MS).toBe(3 * 60 * 1000)
   })
 
-  it('accepts only bounded remote collection settings', () => {
+  it('从游戏版本中读取补丁号，忽略热修复构建号，拒绝空值和非版本字段', () => {
+    expect(matchHistoryGamePatch('16.24')).toBe('16.24')
+    expect(matchHistoryGamePatch(' 17.1.123.456 ')).toBe('17.1')
+    expect(matchHistoryGamePatch('16.10.1')).toBe('16.10')
+    for (const value of [undefined, null, {}, 16.1, '0.0.0.0', '16.', '16.24.', '16.24-beta', '16.24.x']) {
+      expect(matchHistoryGamePatch(value)).toBeNull()
+    }
+  })
+
+  it('只读取有界的采集额度，不使用远端指定的补丁号', () => {
     expect(getMatchHistoryCollectionPolicy({
       matchHistoryUpload: {
         collectionPolicy: {
@@ -62,7 +72,6 @@ describe('match-history background sync scheduling', () => {
       matchedPlayerLimit: 4,
       matchedMatchLimit: 30,
       maxBatchesPerSync: 6,
-      targetGamePatch: '16.18',
     })
 
     expect(getMatchHistoryCollectionPolicy({
@@ -80,7 +89,6 @@ describe('match-history background sync scheduling', () => {
       matchedPlayerLimit: 6,
       matchedMatchLimit: 20,
       maxBatchesPerSync: 7,
-      targetGamePatch: null,
     })
   })
 })

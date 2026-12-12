@@ -65,9 +65,10 @@ async function runBackgroundSync(reason: string): Promise<void> {
     const service = getLocalMatchHistoryService(lcuService)
     const config = await loadMatchHistoryConfig()
     const collectionPolicy = getMatchHistoryCollectionPolicy(config)
-    await service.runBackgroundBatch(collectionPolicy)
+    const { targetGamePatch } = await service.runBackgroundBatch(collectionPolicy)
     const uploadResult = await drainMatchHistoryUploads(service, {
       clientVersion: backgroundSyncClientVersion,
+      targetGamePatch,
       loadConfig: async () => config ?? {},
       runtime: {
         isPackaged: app.isPackaged,
@@ -80,6 +81,7 @@ async function runBackgroundSync(reason: string): Promise<void> {
     logger.debug('[match-history] background batch completed', {
       reason,
       platformId: summary.overview.platformId,
+      targetGamePatch,
       gameCount: summary.overview.gameCount,
       pendingUploadCount: summary.overview.pendingUploadCount,
       uploadBatches: uploadResult.batches,

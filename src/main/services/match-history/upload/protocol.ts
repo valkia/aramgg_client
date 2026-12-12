@@ -1,7 +1,7 @@
 import type { ClientConfig } from '../../../data-loader.ts'
 import { resolveTrustedClientDataUrl } from '../../../../shared/client-data-security.ts'
 import { gzipSync } from 'node:zlib'
-import { getMatchHistoryCollectionPolicy } from '../collection-policy.ts'
+import { getMatchHistoryCollectionPolicy, matchHistoryGamePatch } from '../collection-policy.ts'
 import type {
   ClaimedMatchHistoryUploadSample,
   MatchHistoryUploadResolution,
@@ -69,7 +69,8 @@ function getTrustedEndpoint(value: unknown, expectedPath: string): string {
   return url.toString()
 }
 
-export function getUploadSettings(config: ClientConfig): UploadSettings | null {
+export function getUploadSettings(config: ClientConfig, targetGamePatch: string | null): UploadSettings | null {
+  if (!targetGamePatch || matchHistoryGamePatch(targetGamePatch) !== targetGamePatch) return null
   const raw = config.matchHistoryUpload as unknown
   if (!isRecord(raw) || raw.cloudflareEnabled !== true) {
     return null
@@ -79,15 +80,12 @@ export function getUploadSettings(config: ClientConfig): UploadSettings | null {
     throw new Error('上传批量上限无效')
   }
   const collectionPolicy = getMatchHistoryCollectionPolicy(config)
-  if (!collectionPolicy.targetGamePatch) {
-    throw new Error('上传目标补丁无效')
-  }
   return {
     sessionUrl: getTrustedEndpoint(raw.sessionPath, SESSION_PATH),
     batchUrl: getTrustedEndpoint(raw.batchPath, BATCH_PATH),
     maxBatchSize: Number(configuredMax),
     maxBatchesPerSync: collectionPolicy.maxBatchesPerSync,
-    targetGamePatch: collectionPolicy.targetGamePatch,
+    targetGamePatch,
   }
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   claimMatchHistoryUploadBatch,
   discardMatchHistoryUploadEntriesOutsidePatch,
+  getNextPendingMatchHistoryUploadPlatform,
   queueGameForUpload,
   resolveMatchHistoryUploadBatch,
   toMatchHistoryUploadGame,
@@ -120,7 +121,7 @@ describe('match-history upload outbox', () => {
     const game = createGame()
     data.games[game.gameKey] = game
     queueGameForUpload(data, game)
-    const claimed = claimMatchHistoryUploadBatch(data, 'HN10', 20, 200)
+    const claimed = claimMatchHistoryUploadBatch(data, 'HN10', 20, 200, '16.15')
     resolveMatchHistoryUploadBatch(data, [{
       sourceKey: claimed[0].sample.sourceKey,
       idempotencyKey: claimed[0].sample.idempotencyKey,
@@ -171,7 +172,7 @@ describe('match-history upload outbox', () => {
     data.games[firstGame.gameKey] = firstGame
     queueGameForUpload(data, firstGame)
 
-    const firstClaim = claimMatchHistoryUploadBatch(data, 'HN10', 20, 200)
+    const firstClaim = claimMatchHistoryUploadBatch(data, 'HN10', 20, 200, '16.15')
     expect(firstClaim).toHaveLength(1)
     expect(firstClaim[0].sample.observedAt).toBe(new Date(100).toISOString())
     expect(data.uploadOutbox[firstClaim[0].sample.sourceKey]).toMatchObject({
@@ -186,9 +187,9 @@ describe('match-history upload outbox', () => {
       code: 'storage_unavailable',
       nextAttemptAt: 500,
     }], 250)
-    expect(claimMatchHistoryUploadBatch(data, 'HN10', 20, 499)).toEqual([])
+    expect(claimMatchHistoryUploadBatch(data, 'HN10', 20, 499, '16.15')).toEqual([])
 
-    const retried = claimMatchHistoryUploadBatch(data, 'HN10', 20, 500)
+    const retried = claimMatchHistoryUploadBatch(data, 'HN10', 20, 500, '16.15')
     resolveMatchHistoryUploadBatch(data, [{
       sourceKey: retried[0].sample.sourceKey,
       idempotencyKey: retried[0].sample.idempotencyKey,
@@ -203,7 +204,7 @@ describe('match-history upload outbox', () => {
     const rejectedGame = createGame({ gameKey: 'HN10:456', gameId: 456 })
     data.games[rejectedGame.gameKey] = rejectedGame
     queueGameForUpload(data, rejectedGame)
-    const rejected = claimMatchHistoryUploadBatch(data, 'HN10', 20, 700)
+    const rejected = claimMatchHistoryUploadBatch(data, 'HN10', 20, 700, '16.15')
     resolveMatchHistoryUploadBatch(data, [{
       sourceKey: rejected[0].sample.sourceKey,
       idempotencyKey: rejected[0].sample.idempotencyKey,
@@ -216,7 +217,7 @@ describe('match-history upload outbox', () => {
     })
   })
 
-  it('uploads only the configured patch and discards older pending entries', () => {
+  it('上传当前游戏补丁并清理本区旧版队列，保留历史正文', () => {
     const data = createData()
     const oldGame = createGame({ gameKey: 'HN10:123', gameId: 123, gameVersion: '16.16.4' })
     const currentGame = createGame({ gameKey: 'HN10:456', gameId: 456, gameVersion: '16.17.1' })
@@ -231,6 +232,32 @@ describe('match-history upload outbox', () => {
 
     const claimed = claimMatchHistoryUploadBatch(data, 'HN10', 20, 200, '16.17')
     expect(claimed.map((item) => item.sample.game.gameId)).toEqual([456])
+  })
+
+  it('切区后保留原区待传记录，不按另一区的版本上传或清理', () => {
+    const data = createData()
+    const game = createGame()
+    data.games[game.gameKey] = game
+    queueGameForUpload(data, game)
+    data.activePlatformId = 'NA1'
+    expect(discardMatchHistoryUploadEntriesOutsidePatch(data, '16.16')).toBe(0)
+    expect(getNextPendingMatchHistoryUploadPlatform(data, 200, '16.15')).toBeNull()
+    expect(claimMatchHistoryUploadBatch(data, 'HN10', 20, 200, '16.15')).toEqual([])
+    data.activePlatformId = 'HN10'
+    expect(getNextPendingMatchHistoryUploadPlatform(data, 200, '16.15')).toBe('HN10')
+  })
+
+  it.each(['PBE', 'PBE1', 'PREPBE', 'UNKNOWN'])('禁止 %s 入队和发送旧队列中的测试服记录', (platformId) => {
+    const data = createData()
+    const game = createGame({ gameKey: platformId + ':123', platformId })
+    data.activePlatformId = platformId
+    data.games[game.gameKey] = game
+    queueGameForUpload(data, game)
+    expect(data.uploadOutbox).toEqual({})
+    queueGameForUpload(data, createGame())
+    data.uploadOutbox['match-history:v1:HN10:123'].platformId = platformId
+    expect(getNextPendingMatchHistoryUploadPlatform(data, 200, '16.15')).toBeNull()
+    expect(claimMatchHistoryUploadBatch(data, platformId, 20, 200, '16.15')).toEqual([])
   })
 
   it('discards orphaned outbox entries while retaining stored games', () => {

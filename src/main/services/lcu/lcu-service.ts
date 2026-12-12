@@ -1434,7 +1434,7 @@ export class LCUService {
   }
 
   /**
-   * 只读读取 LCU JSON 端点，用于阶段诊断和确认客户端是否暴露海克斯相关字段。
+   * 只读请求本机 LCU，获取游戏版本、阶段诊断和海克斯相关字段。
    */
   async getReadOnlyJsonEndpoint(endpointPath: string): Promise<{ status: number; data: any } | null> {
     if (!endpointPath.startsWith('/')) {
@@ -1453,6 +1453,7 @@ export class LCUService {
       const res = await axios.get(`${this.url}${endpointPath}`, {
         ...this.auth,
         httpsAgent: this.httpsAgent,
+        proxy: false,
         validateStatus: (status) => status < 500,
         timeout: 2500,
       })

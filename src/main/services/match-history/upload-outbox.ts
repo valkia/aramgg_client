@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isMatchHistoryGameVersionForPatch } from './collection-policy.ts'
+import { isLiveMatchHistoryPlatform, matchHistoryGamePatch } from './collection-policy.ts'
 import type {
   ClaimedMatchHistoryUploadSample,
   LocalMatchHistoryData,
@@ -39,6 +39,7 @@ function getIdempotencyKey(sourceKey: string, payloadHash: string): string {
  * shifted match-history page therefore cannot create a duplicate upload.
  */
 export function queueGameForUpload(data: LocalMatchHistoryData, game: StoredMatchHistoryGame): void {
+  if (!isLiveMatchHistoryPlatform(game.platformId)) return
   const sourceKey = getUploadSourceKey(game)
   const legacySourceKey = getLegacyLcuSourceKey(game)
   const payloadHash = getGamePayloadHash(game)
@@ -97,29 +98,31 @@ export function createMatchHistoryUploadSample(
 
 function isDue(entry: LocalMatchHistoryData['uploadOutbox'][string], now: number): boolean {
   return entry.status === 'pending' &&
-    entry.platformId !== 'UNKNOWN' &&
-    /^[A-Z0-9]{2,16}$/.test(entry.platformId) &&
+    isLiveMatchHistoryPlatform(entry.platformId) &&
     (entry.nextAttemptAt ?? 0) <= now
 }
 
 function matchesTargetPatch(
   data: LocalMatchHistoryData,
   entry: LocalMatchHistoryData['uploadOutbox'][string],
-  targetGamePatch: string | null,
+  targetGamePatch: string,
 ): boolean {
-  if (!targetGamePatch) return true
+  if (!targetGamePatch || entry.platformId !== data.activePlatformId) return false
   const game = data.games[getGameKey(entry.platformId, entry.gameId)]
-  return Boolean(game && isMatchHistoryGameVersionForPatch(game.gameVersion, targetGamePatch))
+  return game?.platformId === entry.platformId && matchHistoryGamePatch(game.gameVersion) === targetGamePatch
 }
 
 export function discardMatchHistoryUploadEntriesOutsidePatch(
   data: LocalMatchHistoryData,
   targetGamePatch: string,
 ): number {
+  if (!isLiveMatchHistoryPlatform(data.activePlatformId) || !targetGamePatch
+    || matchHistoryGamePatch(targetGamePatch) !== targetGamePatch) return 0
   let removed = 0
   for (const [sourceKey, entry] of Object.entries(data.uploadOutbox)) {
-    const game = data.games[getGameKey(entry.platformId, entry.gameId)]
-    if (!game || !isMatchHistoryGameVersionForPatch(game.gameVersion, targetGamePatch)) {
+    // 不同区服更新时间不同，只清理本次实际连接的区服。
+    if (entry.platformId !== data.activePlatformId) continue
+    if (!matchesTargetPatch(data, entry, targetGamePatch)) {
       delete data.uploadOutbox[sourceKey]
       removed += 1
     }
@@ -129,8 +132,8 @@ export function discardMatchHistoryUploadEntriesOutsidePatch(
 
 export function getNextPendingMatchHistoryUploadPlatform(
   data: LocalMatchHistoryData,
-  now = Date.now(),
-  targetGamePatch: string | null = null,
+  now: number,
+  targetGamePatch: string,
 ): string | null {
   return Object.values(data.uploadOutbox)
     .filter((entry) => isDue(entry, now) && matchesTargetPatch(data, entry, targetGamePatch))
@@ -142,8 +145,8 @@ export function claimMatchHistoryUploadBatch(
   data: LocalMatchHistoryData,
   platformId: string,
   limit: number,
-  now = Date.now(),
-  targetGamePatch: string | null = null,
+  now: number,
+  targetGamePatch: string,
 ): ClaimedMatchHistoryUploadSample[] {
   const claimed: ClaimedMatchHistoryUploadSample[] = []
   const candidates = Object.values(data.uploadOutbox)

@@ -13,7 +13,8 @@ import {
   BACKGROUND_REQUEST_PACING_MS,
   DEFAULT_MATCH_HISTORY_COLLECTION_POLICY,
   getBackgroundCurrentMatchLimit,
-  isMatchHistoryGameVersionForPatch,
+  isLiveMatchHistoryPlatform,
+  matchHistoryGamePatch,
   type MatchHistoryCollectionPolicy,
 } from './collection-policy.ts'
 import {
@@ -318,7 +319,6 @@ function migrateLegacyData(parsed: AnyRecord): LocalMatchHistoryData {
     }
 
     migrated.games[game.gameKey] = game
-    queueGameForUpload(migrated, game)
   }
   migrated.updatedAt = asFiniteNumber(parsed.updatedAt)
   markDirectEncounterPlayers(migrated)
@@ -467,7 +467,6 @@ class LocalMatchHistoryRepository {
           if (!Array.isArray(game.gameModeMutators)) {
             game.gameModeMutators = []
           }
-          queueGameForUpload(data, game)
         })
         markDirectEncounterPlayers(data)
         return data
@@ -489,6 +488,7 @@ export class LocalMatchHistoryService {
   private readonly repository = new LocalMatchHistoryRepository()
   private readonly sgpMatchHistoryService: SgpMatchHistoryService
   private operationTail: Promise<void> = Promise.resolve()
+  private lastUploadTarget: string | null = null
 
   constructor(private readonly lcuService: LCUService) {
     this.sgpMatchHistoryService = new SgpMatchHistoryService(lcuService)
@@ -500,7 +500,7 @@ export class LocalMatchHistoryService {
 
   runBackgroundBatch(
     policy: MatchHistoryCollectionPolicy = DEFAULT_MATCH_HISTORY_COLLECTION_POLICY,
-  ): Promise<LocalMatchHistorySummary> {
+  ): Promise<{ targetGamePatch: string | null }> {
     return this.enqueue('background-batch', () => this.runBackgroundBatchInternal(policy))
   }
 
@@ -515,7 +515,7 @@ export class LocalMatchHistoryService {
     })
   }
 
-  getNextPendingUploadPlatform(now = Date.now(), targetGamePatch: string | null = null): Promise<string | null> {
+  getNextPendingUploadPlatform(now: number, targetGamePatch: string): Promise<string | null> {
     return this.enqueue('upload-next-platform', async () => (
       getNextPendingMatchHistoryUploadPlatform(await this.repository.getData(), now, targetGamePatch)
     ))
@@ -527,7 +527,8 @@ export class LocalMatchHistoryService {
       return {
         installationId: data.installationId,
         pendingUploadCount: Object.values(data.uploadOutbox).filter(
-          (entry) => entry.status === 'pending' || entry.status === 'uploading',
+          (entry) => entry.platformId === data.activePlatformId &&
+            (entry.status === 'pending' || entry.status === 'uploading'),
         ).length,
       }
     })
@@ -536,8 +537,8 @@ export class LocalMatchHistoryService {
   claimUploadBatch(
     platformId: string,
     limit: number,
-    now = Date.now(),
-    targetGamePatch: string | null = null,
+    now: number,
+    targetGamePatch: string,
   ): Promise<ClaimedMatchHistoryUploadSample[]> {
     return this.enqueue('upload-claim', async () => {
       const data = await this.repository.getData()
@@ -577,9 +578,11 @@ export class LocalMatchHistoryService {
     return result
   }
 
-  private async runBackgroundBatchInternal(policy: MatchHistoryCollectionPolicy): Promise<LocalMatchHistorySummary> {
+  private async runBackgroundBatchInternal(
+    policy: MatchHistoryCollectionPolicy,
+  ): Promise<{ targetGamePatch: string | null }> {
     if (!await this.isSafeBackgroundPhase()) {
-      return this.getLocalSummary()
+      return { targetGamePatch: null }
     }
 
     const data = await this.repository.getData()
@@ -590,8 +593,25 @@ export class LocalMatchHistoryService {
       logger.debug('[match-history] background collection skipped: current player unavailable', {
         error: error instanceof Error ? error.message : String(error),
       })
-      return this.getLocalSummary()
+      return { targetGamePatch: null }
     }
+
+    // 每轮只读一次当前游戏版本。未知补丁或测试服仍可浏览战绩，但不动上传队列。
+    const version = isLiveMatchHistoryPlatform(currentPlayer.platformId)
+      ? await this.lcuService.getReadOnlyJsonEndpoint('/lol-patch/v1/game-version').catch(() => null)
+      : null
+    const targetGamePatch = version?.status === 200 ? matchHistoryGamePatch(version.data) : null
+    const uploadTarget = targetGamePatch ? `${currentPlayer.platformId}:${targetGamePatch}` : null
+    // 冷启动、换区、换版或 LCU 恢复后再补入本地已保存的同版战绩，避免每轮重算所有哈希。
+    if (targetGamePatch && uploadTarget !== this.lastUploadTarget) {
+      for (const game of Object.values(data.games)) {
+        if (game.platformId === currentPlayer.platformId && isHextechAramGame(game)
+          && matchHistoryGamePatch(game.gameVersion) === targetGamePatch) {
+          queueGameForUpload(data, game)
+        }
+      }
+    }
+    this.lastUploadTarget = uploadTarget
 
     const shouldContinue = () => this.isSafeBackgroundPhase()
     const currentMatchLimit = getBackgroundCurrentMatchLimit(
@@ -603,12 +623,12 @@ export class LocalMatchHistoryService {
       currentMatchLimit,
       matchedPlayerLimit: policy.matchedPlayerLimit,
       matchedMatchLimit: policy.matchedMatchLimit,
-      targetGamePatch: policy.targetGamePatch,
+      targetGamePatch,
       concurrency: 1,
     })
     const currentOutcome = await this.scanPlayerHistory(currentPlayer, {
       matchLimit: currentMatchLimit,
-      targetGamePatch: policy.targetGamePatch,
+      targetGamePatch,
       shouldContinue,
     })
     if (!currentOutcome.failed && !currentOutcome.interrupted && await shouldContinue()) {
@@ -629,7 +649,7 @@ export class LocalMatchHistoryService {
           source: 'matched',
         }, {
           matchLimit: policy.matchedMatchLimit,
-          targetGamePatch: policy.targetGamePatch,
+          targetGamePatch,
           shouldContinue,
         })
         if (outcome.failed || outcome.interrupted) {
@@ -638,7 +658,8 @@ export class LocalMatchHistoryService {
       }
     }
 
-    return this.getLocalSummary()
+    // 区服在扫描期间发生变化时，下一轮重新从 LCU 确认。
+    return { targetGamePatch: data.activePlatformId === currentPlayer.platformId ? targetGamePatch : null }
   }
 
   private async resolveCurrentPlayer(data: LocalMatchHistoryData): Promise<PlayerTarget> {
@@ -885,7 +906,6 @@ export class LocalMatchHistoryService {
       delete data.uploadOutbox[`lcu-match-history:v1:${game.platformId}:${game.gameId}`]
       delete data.uploadOutbox[`match-history:v1:${game.platformId}:${game.gameId}`]
       data.games[migratedGame.gameKey] = migratedGame
-      queueGameForUpload(data, migratedGame)
     }
     data.activePlatformId = platformId
     data.currentPlayerKey = nextPlayerKey
@@ -922,7 +942,8 @@ export class LocalMatchHistoryService {
     targetGamePatch: string | null,
   ): void {
     data.games[game.gameKey] = game
-    if (!targetGamePatch || isMatchHistoryGameVersionForPatch(game.gameVersion, targetGamePatch)) {
+    if (targetGamePatch && game.platformId === data.activePlatformId
+      && matchHistoryGamePatch(game.gameVersion) === targetGamePatch) {
       queueGameForUpload(data, game)
     }
     if (!discoverParticipants) {

@@ -14,7 +14,6 @@ export type MatchHistoryCollectionPolicy = {
   matchedPlayerLimit: number
   matchedMatchLimit: number
   maxBatchesPerSync: number
-  targetGamePatch: string | null
 }
 
 export const DEFAULT_MATCH_HISTORY_COLLECTION_POLICY: MatchHistoryCollectionPolicy = {
@@ -22,7 +21,6 @@ export const DEFAULT_MATCH_HISTORY_COLLECTION_POLICY: MatchHistoryCollectionPoli
   matchedPlayerLimit: BACKGROUND_MATCHED_PLAYER_LIMIT,
   matchedMatchLimit: BACKGROUND_MATCHED_MATCH_LIMIT,
   maxBatchesPerSync: BACKGROUND_MAX_UPLOAD_BATCHES_PER_SYNC,
-  targetGamePatch: null,
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -35,16 +33,18 @@ function boundedInteger(value: unknown, fallback: number, minimum: number, maxim
     : fallback
 }
 
-function targetGamePatch(value: unknown): string | null {
-  return typeof value === 'string' && /^\d{1,3}\.\d{1,3}$/.test(value.trim())
-    ? value.trim()
-    : null
+// 只取 LCU 和战绩共有的内部主、次版本。热修复的构建号可以不同。
+export function matchHistoryGamePatch(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 64) return null
+  return /^([1-9]\d{0,2}\.[1-9]\d{0,2})(?:\.\d+){0,2}$/.exec(value.trim())?.[1] ?? null
 }
 
-export function isMatchHistoryGameVersionForPatch(gameVersion: string, patch: string): boolean {
-  return gameVersion === patch || gameVersion.startsWith(`${patch}.`)
+export function isLiveMatchHistoryPlatform(platformId: string | null): platformId is string {
+  return !!platformId && /^[A-Z0-9]{2,16}$/.test(platformId)
+    && platformId !== 'UNKNOWN' && !/^(?:PRE)?PBE/.test(platformId)
 }
 
+// 远端 targetGamePatch 仅供旧客户端使用，当前客户端只从远端读取采集额度。
 export function getMatchHistoryCollectionPolicy(
   config: ClientConfig | null | undefined,
 ): MatchHistoryCollectionPolicy {
@@ -68,7 +68,6 @@ export function getMatchHistoryCollectionPolicy(
       1,
       10,
     ),
-    targetGamePatch: targetGamePatch(policy.targetGamePatch),
   }
 }
 

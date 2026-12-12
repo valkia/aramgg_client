@@ -36,7 +36,7 @@ function config(cloudflareEnabled = true): ClientConfig {
         matchedPlayerLimit: 6,
         matchedMatchLimit: 20,
         maxBatchesPerSync: 7,
-        targetGamePatch: '16.17',
+        targetGamePatch: '16.16',
       },
     },
   }
@@ -149,7 +149,7 @@ describe('match-history uploader', () => {
     expect(DEFAULT_MAX_BATCHES).toBe(7)
   })
 
-  it('uses all seven configured batches for the target patch', async () => {
+  it('远端补丁落后时，清理队列、选区和全部七批上传都使用本轮游戏补丁', async () => {
     const targetPatches: Array<string | null> = []
     const resolutions: MatchHistoryUploadResolution[] = []
     let remaining = 7
@@ -189,6 +189,7 @@ describe('match-history uploader', () => {
     }
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.13',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => config(),
@@ -207,6 +208,7 @@ describe('match-history uploader', () => {
     const fetcher = vi.fn()
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => config(false),
@@ -218,21 +220,22 @@ describe('match-history uploader', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it('fails closed when the target game patch is missing', async () => {
+  it.each([null, '', '16.17.invalid'])('本地版本不可用时保留队列且不回退到远端补丁 %s', async (targetGamePatch) => {
     const { service } = fakeService([claimed()])
     const fetcher = vi.fn()
-    const invalidConfig = config()
-    delete invalidConfig.matchHistoryUpload?.collectionPolicy?.targetGamePatch
+    const discard = vi.spyOn(service, 'discardUploadEntriesOutsidePatch')
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch,
       clientVersion: '0.2.13',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
-      loadConfig: async () => invalidConfig,
+      loadConfig: async () => config(),
       fetch: fetcher as unknown as MatchHistoryUploadFetch,
       now: () => NOW,
     })
 
     expect(result).toEqual({ batches: 0, uploaded: 0, retried: 0, rejected: 0 })
+    expect(discard).not.toHaveBeenCalled()
     expect(fetcher).not.toHaveBeenCalled()
   })
 
@@ -245,6 +248,7 @@ describe('match-history uploader', () => {
     const fetcher = vi.fn()
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       ...(runtime ? { runtime } : {}),
       loadConfig: async () => config(),
@@ -263,6 +267,7 @@ describe('match-history uploader', () => {
     legacyConfig.matchHistoryUpload!.enabled = true
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.11',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => legacyConfig,
@@ -279,6 +284,7 @@ describe('match-history uploader', () => {
     const fetcher = vi.fn()
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => ({
@@ -297,6 +303,8 @@ describe('match-history uploader', () => {
 
   it('uses the short session and uploads PUUID plus Riot ID to the trusted batch path', async () => {
     const item = claimed()
+    const remote = config()
+    delete remote.matchHistoryUpload?.collectionPolicy?.targetGamePatch
     const { service, resolutions } = fakeService([item])
     const requests: Array<{
       url: string
@@ -323,9 +331,10 @@ describe('match-history uploader', () => {
     }
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
-      loadConfig: async () => config(),
+      loadConfig: async () => remote,
       fetch: fetcher,
       now: () => NOW,
     })
@@ -380,6 +389,7 @@ describe('match-history uploader', () => {
     }
 
     await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => config(),
@@ -420,6 +430,7 @@ describe('match-history uploader', () => {
     }
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.9',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => config(),
@@ -452,6 +463,7 @@ describe('match-history uploader', () => {
     }
 
     const result = await drainMatchHistoryUploads(service, {
+      targetGamePatch: '16.17',
       clientVersion: '0.2.10',
       runtime: OFFICIAL_PACKAGED_RUNTIME,
       loadConfig: async () => config(),
