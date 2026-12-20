@@ -1,8 +1,4 @@
-> macOS / Apple silicon 预览支持由 **ironieser** 贡献。构建、权限及验证范围见 [macOS 说明](./docs/MACOS.md)。目前未发布正式 Mac 安装包。
-
-<p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="ARAMGG 助手：只读 LCU 选人建议、本地海克斯 OCR 与游戏内推荐浮窗" />
-</p>
+<h1 align="center">ARAMGG 助手 · 海克斯大乱斗</h1>
 
 <p align="center">
   <strong>简体中文</strong> · <a href="./README.en.md">English</a>
@@ -11,93 +7,96 @@
 <p align="center">
   <a href="https://github.com/valkia/aramgg_client/releases/latest"><img src="https://img.shields.io/github/v/release/valkia/aramgg_client?style=flat-square&color=c8a96a&label=release" alt="最新版本" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-111923?style=flat-square&logo=windows11&logoColor=f4ecdc" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/LCU-read--only-54d884?style=flat-square" alt="LCU 只读" />
+  <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20silicon-111923?style=flat-square&logo=apple&logoColor=f4ecdc" alt="macOS 14 及以上，Apple 芯片" />
   <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW-c29c6d?style=flat-square" alt="支持简体中文、英文与繁体中文" />
 </p>
 
 <p align="center">
-  面向 Windows 的英雄联盟极地大乱斗桌面助手：选人阶段给出英雄与席位建议，对局中识别三张海克斯卡片，并把胜率、出装与技能建议放到游戏旁边。
+  《英雄联盟》桌面助手，选人时比较备选英雄，局内查海克斯胜率和出装，赛后回看自己的选择。
 </p>
 
 <p align="center">
-  <a href="https://github.com/valkia/aramgg_client/releases/latest"><strong>下载 Windows 安装包</strong></a>
+  <a href="https://github.com/valkia/aramgg_client/releases/latest"><strong>下载 Windows / Mac 版</strong></a>
   ·
-  <a href="https://aramgg.com"><strong>访问 ARAMGG 主站</strong></a>
+  <a href="https://aramgg.com/zh-CN">网页版英雄榜</a>
   ·
-  <a href="./docs/USER_GUIDE_AUTO_AUGMENT.md">使用指南</a>
+  <a href="https://aramgg.com/zh-CN/api"><strong>ARAMGG 数据 API 平台</strong></a>
   ·
-  <a href="./docs/LCU_TROUBLESHOOTING.md">LCU 排障</a>
+  <a href="https://data.dtodo.cn/developer.html?locale=zh-CN">申请 API Key</a>
 </p>
 
-## 先看实际效果
+英雄榜、海克斯统计和出装数据由 **ARAMGG Data API** 提供。查数据和本地识别海克斯都**无需 API Key**。如果想按本局阵容和装备获取建议，可以开启实时对局决策。
 
 <p align="center">
-  <img src="./docs/aramgg-in-game-preview.png" width="100%" alt="ARAM 对局中的三卡海克斯识别浮窗和右侧推荐列表" />
+  <img src="./docs/aramgg-in-game-preview.png" width="100%" alt="三选一示例，顶部浮窗与游戏卡位一一对应，右侧展示当前英雄的海克斯和出装推荐" />
+  <br />
+  <sub>早期版本的三选一示例。当前版本支持三选一和四选一，浮窗按游戏内的顺序排列。</sub>
 </p>
-
-<p align="center">
-  <sub>顶部浮窗保持左、中、右卡位顺序；右侧列表继续展示海克斯胜率、推荐度和关联出装。</sub>
-</p>
-
-<p align="center">
-  <img src="./docs/image.png" alt="ARAMGG 助手主控制台" width="380" />
-  <img src="./docs/image0.png" alt="英雄详情与 ARAM 席位推荐" width="360" />
-</p>
-
-## 一局游戏里，它做什么
-
-| 阶段 | ARAMGG 读取 | 你会看到 |
-| --- | --- | --- |
-| `ChampSelect` | 只读 LCU 选人、英雄与 bench 状态 | 当前英雄数据和所有可用席位英雄建议 |
-| `InProgress` | 屏幕中的左 / 中 / 右海克斯标题区域 | 顶部三卡浮窗和右侧胜率、推荐列表 |
-| 全程 | 当前语言的本地缓存或内置数据 | 英雄、海克斯、出装、召唤师技能与加点建议 |
-
-> [!IMPORTANT]
-> 推荐链路只读取状态和统计数据。它不会自动选英雄、交换 bench、锁定英雄或接受交易；最终操作始终由玩家完成。
-
-## 为什么它不只是一个数据浮窗
-
-- **先识别游戏阶段。** 应用通过 LCU gameflow 决定何时展示选人建议、何时运行游戏内 OCR，离开对局后会清理过期结果。
-- **按真实卡位识别。** PaddleOCR 只读取左、中、右标题区域；某个位置读不到时保留空槽，不用宽区域结果打乱顺序。
-- **本地优先展示。** 完整的内置或缓存数据会先渲染，远端版本检查与下载在后台进行，且只在必需文件完整后切换。
-- **界面与数据同语言。** `zh-CN`、`en-US`、`zh-TW` 采用事务式切换，避免界面已经变更但数据仍停留在旧语言。
-- **内置反馈与诊断。** 原生反馈表单支持可选截图，并在明确提示后自动附带已脱敏的近两天客户端日志，帮助复现问题。
 
 ## 安装与使用
 
-1. 从 [Releases](https://github.com/valkia/aramgg_client/releases/latest) 下载最新的 `aramgg_client Setup <version>.exe`。
-2. 安装并启动 ARAMGG 助手，再启动 League Client。应用会优先从运行中的客户端自动发现 LCU。
-3. 进入极地大乱斗：选人阶段查看英雄详情与席位建议；进入对局后等待海克斯界面出现。
-4. 自动识别失败时可按 `F1` 手动截图分析。
+在 [GitHub Releases](https://github.com/valkia/aramgg_client/releases/latest) 的 **Assets** 中选择对应文件，也可以从 [官网下载页](https://aramgg.com/zh-CN/client) 获取安装包。
 
-「游戏目录」不是必填项。只有进程优先的 LCU 自动发现失败时，才需要把它作为读取 lockfile / 日志的高级兜底。
+| 系统 | 下载文件 | 首次使用 |
+| --- | --- | --- |
+| Windows x64 | `aramgg_client.Setup.*.exe` | 运行安装程序，启动助手和英雄联盟客户端。 |
+| macOS 14+（Apple 芯片） | `ARAMGG-Mac-*-arm64.zip` | 解压后将应用放入「应用程序」。授权屏幕录制并重启助手，游戏切换到无边框或窗口模式。 |
 
-## 工作方式
+Mac 版由 **ironieser** 贡献，采用临时签名，尚未通过 Apple 公证。按住 Tab 查看攻略还需开启「输入监控」，详见 [macOS 安装与权限说明](./docs/MACOS.md)。
 
-```text
-League Client ──只读 LCU──> 游戏阶段路由 ──ChampSelect──> 英雄详情 / 席位建议
-                                          └─InProgress──> 屏幕截图
-                                                            │
-本地优先的同语言数据 <────────────── PaddleOCR 标题识别 <────┘
-          │
-          └──────────────> 顶部三卡浮窗 / 右侧推荐列表
+助手会自动连接运行中的英雄联盟客户端（LCU）。只有自动连接失败时，才需要在「设置」中指定「游戏目录」，详见 [LCU 排障指南](./docs/LCU_TROUBLESHOOTING.md)。
+
+- **赛前**，在「英雄」里查梯队、胜率、登场率和出装。有本地数据时，没开游戏也能查。
+- **选人时**，在英雄详情窗口比较当前英雄和所有可用的备选英雄。选人建议只读取状态，换英雄、锁定和接受交易都由你操作。
+- **局内**，顶部浮窗按卡位展示统计，右侧列表可查其他海克斯和出装。打开「主页 → 局内速查」还能查看核心装备和加点顺序。
+- **赛后**，在「战绩」查看胜负、KDA、海克斯和终局装备。打开「主页 → 最近一局复盘」可以对照实时建议和实际选择。
+
+「设置」里可以分别开关顶部浮窗和右侧列表。开启「默认配置当前英雄装备」后，助手会把推荐出装写入游戏商店的推荐装备页。
+
+## 胜率和推荐数据从哪里来？
+
+| 你看到的数据 | 来源 |
+| --- | --- |
+| 英雄梯队、胜率、登场率和每位英雄的海克斯默认推荐顺序 | 腾讯国服公开统计。在「英雄 → 统计口径与来源」可查看统计日期和区服。 |
+| 英雄搭配特定海克斯的胜率、单件装备和海克斯组合统计 | ARAMGG 汇总各区服客户端上传的已结束对局。 |
+| 本局阵容、装备和候选海克斯 | 助手通过本机 LCU 和游戏实时数据接口读取对局状态，用 PaddleOCR 在本机识别卡片标题。Windows 国服还可从游戏日志读取候选和已选海克斯。 |
+| 「战绩」里的个人记录 | 助手通过英雄联盟客户端授权的只读接口（SGP）查询当前登录账号的海克斯大乱斗战绩。 |
+
+**为什么排第一的海克斯，胜率可能低于第二名？** 默认排名和胜率来自不同样本。同一个海克斯可能已有国服排名，但在 ARAMGG 收集的对局里还没达到展示胜率的最低场次，这时会显示「场次不足」。
+
+助手优先使用内置或已缓存的数据，在后台下载并校验更新。可在「设置 → 数据版本」核对当前版本。切换简体中文、繁体中文或英文时，界面和数据会一起切换。
+
+**战绩上传**与个人 API Key 无关。当服务端开启采集时，官方 Windows 版会向 ARAMGG 上传符合条件的已结束对局，其中可能包含参与者的 PUUID 和 Riot ID。详见 [战绩上传字段与范围](./docs/MATCH_HISTORY_UPLOAD_API.md)。
+
+### 实时对局决策（可选）
+
+在 [开发者后台](https://data.dtodo.cn/developer.html?locale=zh-CN) 领取个人 API Key，填入「主页 → 实时对局决策」并保存。此后，英雄阵亡或出现新一轮海克斯时，助手会自动请求线上分析，给出本轮选卡和下一件装备建议。每次成功分析消耗 **3 credits**，可在 [API 平台](https://aramgg.com/zh-CN/api) 查看额度规则。
+
+实时分析会发送英雄、装备、海克斯 ID，以及金币、对局时间和击杀差等信息，不含玩家名称、PUUID 或对局 ID。
+
+## 在自己的项目里使用 ARAMGG 数据
+
+[ARAMGG 数据 API 平台](https://aramgg.com/zh-CN/api) 提供 REST API 和只读 MCP 服务，方便网站、机器人和 AI 工具查询英雄、海克斯和出装。下面的请求读取[公开配置](https://data.dtodo.cn/api/v1/zh-CN/config.json)，无需 Key，也不消耗额度。
+
+```bash
+curl -fsSL 'https://data.dtodo.cn/api/v1/zh-CN/config.json'
 ```
 
-Renderer 不拥有 Node 能力，只能通过 sandbox preload 暴露的业务 API 与主进程通信。Electron 窗口保持 `contextIsolation`、`sandbox` 和 `webSecurity` 开启。
+可根据返回的 `dataVersion` 判断是否需要刷新缓存。查询英雄详情等受保护接口前，请先[申请个人 Key](https://data.dtodo.cn/developer.html?locale=zh-CN)，并查阅[接口文档与字段说明](https://data.dtodo.cn/api/v1/zh-CN/docs/cf-data-api.md)。
 
 ## 本地开发
 
-需要 Node `22.18.0` 与 npm 10。
+建议与 CI 保持一致，使用 Node.js `22.18.0` 和 npm 10。macOS 还需安装 Xcode Command Line Tools。
 
 ```bash
 git clone https://github.com/valkia/aramgg_client.git
 cd aramgg_client
-npm install
+npm ci
 npm run prepare:client-data
 npm run dev
 ```
 
-提交前建议依次运行：
+`prepare:client-data` 下载并校验三种客户端语言的数据。提交前运行以下检查。
 
 ```bash
 npm run test:unit
@@ -107,30 +106,22 @@ npm run type-check
 npm run build
 ```
 
-项目基于 Electron、Vue 3、electron-vite、TypeScript 和 PaddleOCR。源码按进程边界组织在 `src/main/`、`src/preload/`、`src/renderer/` 与 `src/shared/`；测试位于 `tests/unit/` 和 `tests/electron/`。
+项目使用 Electron、Vue 3、electron-vite、TypeScript 和 PaddleOCR。主进程、预加载桥接、界面和共享类型分别位于 `src/main/`、`src/preload/`、`src/renderer/` 和 `src/shared/`。测试位于 `tests/unit/` 和 `tests/electron/`。
 
 ## 文档导航
 
-- [完整架构](./COMPLETE_ARCHITECTURE.md)
-- [自动海克斯检测使用指南](./docs/USER_GUIDE_AUTO_AUGMENT.md)
-- [客户端反馈与日志边界](./docs/FEEDBACK.md)
-- [LCU 排障指南](./docs/LCU_TROUBLESHOOTING.md)
-- [性能与发热排查](./docs/PERFORMANCE_DIAGNOSTICS.md)
-- [大乱斗 LCU 只读推荐进度](./docs/ARAM_LCU_READONLY_RECOMMENDATION_PROGRESS.md)
-- [客户端数据 API 分发策略](./docs/client-api-strategy.md)
-- [Electron 客户端版本更新方案](./docs/ELECTRON_APP_UPDATE_STRATEGY.md)
-- [TypeScript 开发约定](./docs/TYPESCRIPT_INTEGRATION.md)
-
-客户端数据接口、API Key 申请和接入说明见 [ARAMGG 数据 API 开发者页面](https://data.dtodo.cn/developer.html)。
+- [反馈与日志](./docs/FEEDBACK.md) · [性能与发热排查](./docs/PERFORMANCE_DIAGNOSTICS.md) · [LCU 排障](./docs/LCU_TROUBLESHOOTING.md)
+- [客户端架构](./COMPLETE_ARCHITECTURE.md) · [数据分发](./docs/client-api-strategy.md) · [选人推荐](./docs/ARAM_LCU_READONLY_RECOMMENDATION_PROGRESS.md) · [TypeScript 开发约定](./docs/TYPESCRIPT_INTEGRATION.md)
+- [应用更新](./docs/ELECTRON_APP_UPDATE_STRATEGY.md) · [安装包启动检查](./docs/RELEASE_WINDOW_SMOKE.md)
 
 <details>
-<summary><strong>维护者：发布与质量检查</strong></summary>
+<summary><strong>维护者发布与质量检查</strong></summary>
 
-GitHub Actions 会在 Windows 和 Apple silicon macOS Runner 上执行 lint、type-check、unit tests、打包与安装包启动检查；Mac 还会运行内置 OCR 样本检查。使用 `npm run release:patch|minor|major` 创建版本提交与 annotated tag，再运行 `npm run release:push`。tag 默认创建普通 GitHub Release 并设为 Latest；线上客户端的版本提示通过远端配置单独发布。
+[发布工作流](./.github/workflows/release-windows.yml) 在 Windows 和 Apple 芯片 Mac 上运行 lint、类型检查和单元测试，再打包并验证三种语言的数据及应用启动。Mac 还会运行 OCR 样本检查。只有官方 Windows 构建会注入生产战绩上传配置。
 
-源码开发和普通本地打包不会向生产服上传战绩；只有该 GitHub 官方发布 workflow 会注入官方通道标记和生产写接口 origin。
+根据版本变更选择 `npm run release:patch`、`npm run release:minor` 或 `npm run release:major` 创建版本提交和附注标签，再运行 `npm run release:push`。工作流验证通过后会将这次 GitHub Release 标记为 Latest。
 
-依赖或 lockfile 变更后，发布前使用 npm 10 验证：
+如果依赖或锁文件有变更，发布前先用 npm 10 验证锁文件。
 
 ```bash
 npx -p npm@10 npm ci --ignore-scripts

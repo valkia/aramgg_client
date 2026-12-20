@@ -1,8 +1,4 @@
-> macOS / Apple silicon preview support contributed by **ironieser**. See the [macOS guide](./docs/MACOS.md) for building, permissions and validation limits. No production Mac installer is published yet.
-
-<p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="ARAMGG Assistant with read-only LCU guidance, local Augment OCR, and in-game recommendation overlays" />
-</p>
+<h1 align="center">ARAMGG Assistant for ARAM Mayhem</h1>
 
 <p align="center">
   <a href="./README.md">简体中文</a> · <strong>English</strong>
@@ -11,92 +7,96 @@
 <p align="center">
   <a href="https://github.com/valkia/aramgg_client/releases/latest"><img src="https://img.shields.io/github/v/release/valkia/aramgg_client?style=flat-square&color=c8a96a&label=release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-111923?style=flat-square&logo=windows11&logoColor=f4ecdc" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/LCU-read--only-54d884?style=flat-square" alt="Read-only LCU integration" />
+  <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20silicon-111923?style=flat-square&logo=apple&logoColor=f4ecdc" alt="macOS 14 or later on Apple silicon" />
   <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW-c29c6d?style=flat-square" alt="Simplified Chinese, English, and Traditional Chinese" />
 </p>
 
 <p align="center">
-  A Windows desktop companion for League of Legends ARAM: get champion and bench guidance in champion select, recognize all three Augment cards in-game, and keep win-rate, build, and skill recommendations beside the match.
+  A League of Legends desktop companion for comparing bench picks, checking Augment win rates and builds, and reviewing your match.
 </p>
 
 <p align="center">
-  <a href="https://github.com/valkia/aramgg_client/releases/latest"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/valkia/aramgg_client/releases/latest"><strong>Download for Windows / Mac</strong></a>
   ·
-  <a href="https://aramgg.com"><strong>Visit ARAMGG</strong></a>
+  <a href="https://aramgg.com/en">Champion tier list</a>
   ·
-  <a href="./docs/USER_GUIDE_AUTO_AUGMENT.md">User guide</a>
+  <a href="https://aramgg.com/en/api"><strong>ARAMGG Data API</strong></a>
   ·
-  <a href="./docs/LCU_TROUBLESHOOTING.md">LCU troubleshooting</a>
+  <a href="https://data.dtodo.cn/developer.html?locale=en">Get an API key</a>
 </p>
 
-## See it in a match
+The **ARAMGG Data API** supplies champion rankings, Augment stats, and builds. **No API key is required** to view these stats or recognize Augments locally. For advice tailored to the teams and items in your match, you can enable Live Match Advisor.
 
 <p align="center">
-  <img src="./docs/aramgg-in-game-preview.png" width="100%" alt="Three-card Augment overlay and right-side recommendation panel during an ARAM match" />
+  <img src="./docs/aramgg-in-game-preview.png" width="100%" alt="Three Augment choices with matching stats above each card and a champion-specific recommendation panel on the right" />
+  <br />
+  <sub>An earlier version showing three choices. The current overlay supports both three and four cards in their on-screen order.</sub>
 </p>
 
-<p align="center">
-  <sub>The top overlay preserves left, center, and right card order; the side panel extends the result with win rates, recommendation scores, and related builds.</sub>
-</p>
+## Install and play
 
-<p align="center">
-  <img src="./docs/image.png" alt="ARAMGG Assistant control panel" width="380" />
-  <img src="./docs/image0.png" alt="Champion details and ARAM bench recommendations" width="360" />
-</p>
+Choose your file under **Assets** in the [latest GitHub release](https://github.com/valkia/aramgg_client/releases/latest) or visit the [download page](https://aramgg.com/en/client).
 
-## What it does in one match
-
-| Stage | What ARAMGG reads | What you see |
+| System | File | First launch |
 | --- | --- | --- |
-| `ChampSelect` | Read-only LCU champion-select, champion, and bench state | Current-champion data and guidance for every available bench candidate |
-| `InProgress` | The left, center, and right Augment title regions on screen | A three-card top overlay and a right-side win-rate and recommendation list |
-| Throughout | Complete bundled or cached data for the active locale | Champion, Augment, build, Summoner Spell, and skill-order guidance |
+| Windows x64 | `aramgg_client.Setup.*.exe` | Run the installer, then start ARAMGG and the League client. |
+| macOS 14+ on Apple silicon | `ARAMGG-Mac-*-arm64.zip` | Unzip the app into Applications. Grant Screen Recording permission, restart ARAMGG, and set League to Borderless or Windowed mode. |
 
-> [!IMPORTANT]
-> Recommendation flows read state and statistics only. ARAMGG never picks a champion, swaps the bench, locks in, or accepts a trade; every game action stays with the player.
+The Mac port by **ironieser** is ad-hoc signed and has not been notarized by Apple. The optional hold-Tab guide also needs Input Monitoring permission. See the [macOS setup guide](./docs/MACOS.md).
 
-## More than a data overlay
+ARAMGG automatically detects the running League client (LCU). If detection fails, set the game directory in **Settings** or see [LCU troubleshooting](./docs/LCU_TROUBLESHOOTING.md).
 
-- **Game-stage aware.** LCU gameflow decides when champion-select guidance is relevant and when in-game OCR may run. Stale results are cleared after the match stage ends.
-- **Position-stable recognition.** PaddleOCR reads dedicated left, center, and right title regions. An unread slot stays empty instead of borrowing broad OCR text that could reorder the cards.
-- **Local-first rendering.** Complete bundled or cached data renders first. Remote version checks run in the background, and a new dataset activates only after all required files are ready.
-- **One locale for UI and data.** `zh-CN`, `en-US`, and `zh-TW` switch transactionally so the interface cannot move to a new language while its data remains on the old one.
+- **Before a match**, search **Champions** for tiers, win rates, pick rates, and builds. Once the data is available locally, you can browse without starting League.
+- **In champion select**, compare your champion with every available bench option in the champion detail window. Recommendations are read-only. You control picks, swaps, locks, and trades.
+- **In game**, check the stats above each Augment card and browse other Augments and builds in the side panel. Open **Home → In-game quick guide** for core items and skill order.
+- **After the match**, open **History** for results, KDA, Augments, and final items. **Home → Last match review** lets you compare live advice with your actual choices.
 
-## Install and use
+In **Settings**, you can toggle the top overlay and side panel separately. Enabling automatic item configuration writes the recommended build to the in-game shop as an item set.
 
-1. Download the latest `aramgg_client Setup <version>.exe` from [Releases](https://github.com/valkia/aramgg_client/releases/latest).
-2. Install and launch ARAMGG Assistant, then launch League Client. The app discovers LCU from the running client first.
-3. Enter ARAM: use the champion detail window during champion select, then wait for an Augment selection screen in-game.
-4. If automatic recognition misses, press `F1` to capture and analyze manually.
+## Where do the stats come from?
 
-The game-directory setting is not required for normal use. It is an advanced fallback for reading the LCU lockfile and logs only when process-first discovery fails.
+| What you see | Source |
+| --- | --- |
+| Champion tiers, win rates, pick rates, and the default Augment order for each champion | Tencent’s public stats for the Chinese servers. Open **Champions → Statistics and sources** to check the date and region. |
+| Win rates for champion–Augment pairs, individual item stats, and Augment combinations | ARAMGG aggregates completed matches uploaded by clients across regions. |
+| The teams, items, and Augment choices in your match | ARAMGG reads the local LCU and Live Client Data APIs and uses PaddleOCR on your computer to recognize card titles. On Windows, the Tencent client’s local logs can also supply offered and selected Augments. |
+| Personal results in **History** | ARAMGG uses the League client’s authorized read-only match history service (SGP) to look up ARAM Mayhem games for the signed-in account. |
 
-## How it works
+**Why can the top-ranked Augment have a lower win rate than the runner-up?** The default ranking and win rate use different samples. An Augment may already have a rank in China while ARAMGG still has too few games to show a win rate for that champion.
 
-```text
-League Client ──read-only LCU──> stage router ──ChampSelect──> champion / bench guidance
-                                      └────────InProgress──> screen capture
-                                                               │
-local-first locale data <──────── PaddleOCR title regions <────┘
-          │
-          └──────────────────────> three-card overlay / side panel
+ARAMGG loads bundled or cached data first, then downloads and verifies updates in the background. Check **Settings → Data version** for the active dataset. The interface and data switch together between English, Simplified Chinese, and Traditional Chinese.
+
+**Match history uploads** work independently of your API key. When the server enables collection, the official Windows build uploads eligible completed matches to ARAMGG. These records can include participants’ PUUIDs and Riot IDs. See the [match history upload specification](./docs/MATCH_HISTORY_UPLOAD_API.md).
+
+### Live Match Advisor (optional)
+
+Get a personal API key from the [developer console](https://data.dtodo.cn/developer.html?locale=en) and save it under **Home → Live Match Advisor**. When you die or a new set of Augments appears, ARAMGG automatically requests advice on what to pick or buy next. Each successful analysis costs **3 credits**. See the [API platform](https://aramgg.com/en/api) for quotas.
+
+The advisor sends champion, item, and Augment IDs along with match stats such as gold, game time, and kill difference. It excludes player names, PUUIDs, and match IDs.
+
+## Use ARAMGG data in your own project
+
+The [ARAMGG Data API platform](https://aramgg.com/en/api) offers a REST API and a read-only MCP server for looking up champions, Augments, and builds. This request reads the [public configuration](https://data.dtodo.cn/api/v1/en/config.json) without a key or credit charge.
+
+```bash
+curl -fsSL 'https://data.dtodo.cn/api/v1/en/config.json'
 ```
 
-The renderer has no Node access and reaches the main process only through business APIs exposed by the sandboxed preload. Electron windows keep `contextIsolation`, `sandbox`, and `webSecurity` enabled.
+Use the returned `dataVersion` to decide when to refresh your cache. For protected endpoints such as champion details, [get a personal key](https://data.dtodo.cn/developer.html?locale=en) and consult the [API reference](https://data.dtodo.cn/api/v1/en/docs/cf-data-api.md).
 
 ## Develop locally
 
-Use Node `22.18.0` and npm 10.
+Use Node.js `22.18.0` and npm 10 to match CI. On macOS, install Xcode Command Line Tools as well.
 
 ```bash
 git clone https://github.com/valkia/aramgg_client.git
 cd aramgg_client
-npm install
+npm ci
 npm run prepare:client-data
 npm run dev
 ```
 
-Run the main quality gates before submitting changes:
+`prepare:client-data` downloads and verifies all three client locales. Run these checks before submitting changes.
 
 ```bash
 npm run test:unit
@@ -106,29 +106,22 @@ npm run type-check
 npm run build
 ```
 
-The app uses Electron, Vue 3, electron-vite, TypeScript, and PaddleOCR. Process-boundary code lives in `src/main/`, `src/preload/`, `src/renderer/`, and `src/shared/`; tests live in `tests/unit/` and `tests/electron/`.
+The app uses Electron, Vue 3, electron-vite, TypeScript, and PaddleOCR. The main process, preload bridge, UI, and shared types live in `src/main/`, `src/preload/`, `src/renderer/`, and `src/shared/` respectively. Tests live in `tests/unit/` and `tests/electron/`.
 
 ## Documentation
 
-- [Complete architecture](./COMPLETE_ARCHITECTURE.md)
-- [Automatic Augment detection guide](./docs/USER_GUIDE_AUTO_AUGMENT.md)
-- [LCU troubleshooting](./docs/LCU_TROUBLESHOOTING.md)
-- [Performance and thermal diagnostics](./docs/PERFORMANCE_DIAGNOSTICS.md)
-- [ARAM LCU read-only recommendation progress](./docs/ARAM_LCU_READONLY_RECOMMENDATION_PROGRESS.md)
-- [Client data API distribution strategy](./docs/client-api-strategy.md)
-- [Electron client update strategy](./docs/ELECTRON_APP_UPDATE_STRATEGY.md)
-- [TypeScript development conventions](./docs/TYPESCRIPT_INTEGRATION.md)
-
-Client data APIs, API key applications, and integration notes are available on the [ARAMGG Data API developer page](https://data.dtodo.cn/developer.html).
+- [Feedback and logs](./docs/FEEDBACK.md) · [Performance diagnostics](./docs/PERFORMANCE_DIAGNOSTICS.md) · [LCU troubleshooting](./docs/LCU_TROUBLESHOOTING.md)
+- [Architecture](./COMPLETE_ARCHITECTURE.md) · [Data distribution](./docs/client-api-strategy.md) · [Champion select](./docs/ARAM_LCU_READONLY_RECOMMENDATION_PROGRESS.md) · [TypeScript conventions](./docs/TYPESCRIPT_INTEGRATION.md)
+- [App updates](./docs/ELECTRON_APP_UPDATE_STRATEGY.md) · [Packaged app smoke tests](./docs/RELEASE_WINDOW_SMOKE.md)
 
 <details>
-<summary><strong>Maintainers: release and quality checks</strong></summary>
+<summary><strong>Release and quality checks for maintainers</strong></summary>
 
-GitHub Actions runs lint, type-check, unit tests, packaging, and packaged window smoke checks on Windows and Apple silicon macOS runners. The Mac check also runs fixture OCR. Use `npm run release:patch|minor|major` to create the version commit and annotated tag, followed by `npm run release:push`. Tags create regular GitHub releases and mark them as Latest. Production client version announcements are managed separately through remote configuration.
+The [release workflow](./.github/workflows/release-windows.yml) runs lint, type checks, and unit tests on Windows and Apple silicon Macs. It packages each app, verifies all three datasets, and checks that the packaged app starts. The Mac job also runs an OCR fixture. Only the official Windows build receives the production match history upload configuration.
 
-Source builds and ordinary local packages do not upload match history to production. Only the official GitHub release workflow injects the official channel marker and production upload origin.
+Run one of `npm run release:patch`, `npm run release:minor`, or `npm run release:major` to create the version commit and annotated tag, then run `npm run release:push`. Once checks pass, the workflow publishes the GitHub release and marks it as Latest.
 
-After dependency or lockfile changes, validate with npm 10 before publishing:
+If dependencies or the lockfile changed, verify the lockfile with npm 10 before publishing.
 
 ```bash
 npx -p npm@10 npm ci --ignore-scripts
