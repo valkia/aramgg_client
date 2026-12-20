@@ -68,9 +68,9 @@ function render() {
 
 describe('main window sections', () => {
   it.each([
-    ['zh-CN', '主页', '战绩', '英雄', '设置'],
-    ['en-US', 'Home', 'History', 'Champions', 'Settings'],
-    ['zh-TW', '首頁', '戰績', '英雄', '設定'],
+    ['zh-CN', '主页', '战绩', '英雄榜', '设置'],
+    ['en-US', 'Home', 'History', 'Rankings', 'Settings'],
+    ['zh-TW', '首頁', '戰績', '英雄榜', '設定'],
   ] as const)('opens the first home tab with the existing running status in %s', async (locale, home, history, champions, settings) => {
     i18n.global.locale.value = locale
     const view = render()
@@ -246,7 +246,7 @@ describe('main window sections', () => {
     i18n.global.locale.value = 'en-US'
     emit('locale-changed', { locale: 'en-US', dataVersion: 'fixture-en' })
     await flushPromises()
-    expect(view.get('#main-tab-champions').text()).toBe('Champions')
+    expect(view.get('#main-tab-champions').text()).toBe('Rankings')
     await view.get('#main-tab-home').trigger('click')
     expect(view.get('.header-locale-trigger').attributes('disabled')).toBeUndefined()
     expect(view.get('.header-locale-trigger').text()).toContain('English')

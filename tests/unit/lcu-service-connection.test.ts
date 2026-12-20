@@ -45,6 +45,19 @@ afterEach(() => {
 })
 
 describe('LCU connection verification and recovery', () => {
+  it('首次端口失效后按冷却重新发现，跳过旧缓存', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getLcuToken).mockResolvedValueOnce(['old', '55222', '']).mockResolvedValueOnce(['new', '55333', ''])
+    vi.mocked(axios.get).mockRejectedValueOnce(connectionRefused(55222)).mockResolvedValueOnce({ status: 200 })
+    const client = new LCUService({ failCooldown: 10000 })
+    expect(await client.getAuthToken()).toBeNull()
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(await client.getAuthToken()).toBeNull()
+    expect(getLcuToken).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await client.getAuthToken())?.port).toBe('55333')
+    expect(getLcuToken).toHaveBeenLastCalledWith(null, true)
+  })
   it.each([undefined, '0', '1'])('includes only the local unpicked cards with diagnostics=%s and keeps writes untouched', async (diagnostics) => {
     vi.stubEnv('ARAMGG_GAME_DIAGNOSTICS', diagnostics)
     vi.mocked(getLcuToken).mockResolvedValue(['private-token', '59000', 'https://riot:private-token@127.0.0.1:59000'])

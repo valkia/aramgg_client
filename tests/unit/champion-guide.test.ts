@@ -1,23 +1,49 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({
   state: { phase: 'InProgress', selectedChampionId: 112 as number | null, lastChampionId: 145, revision: 1 },
-  hideInGame: true, showDetails: true,
+  hideInGame: true, showDetails: true, frontmost: true, auto: true, visible: false,
   send: vi.fn(), show: vi.fn(), hide: vi.fn(), presentation: vi.fn(),
   ready: null as Promise<void> | null,
 }))
 vi.mock('../../src/main/modules/champion-monitor-state.ts', () => ({ getChampionMonitorState: () => ({ ...m.state }) }))
+vi.mock('../../src/main/modules/mac-game-capture.ts', () => ({ getMacTabState: () => ({ gameFrontmost: m.frontmost }) }))
+vi.mock('../../src/main/modules/windows-game-window.ts', () => ({ isWindowsGameFrontmost: () => m.frontmost }))
+vi.mock('../../src/main/modules/app-store.ts', () => ({ default: { get: () => m.auto } }))
 vi.mock('../../src/main/modules/user-preferences.ts', () => ({
   shouldHideChampionInsightOnGameStart: () => m.hideInGame, shouldShowChampionDetails: () => m.showDetails,
 }))
 vi.mock('../../src/main/modules/window-manager.ts', () => {
   const win = { isDestroyed: () => false, showInactive: m.show, moveTop: vi.fn(), hide: m.hide, webContents: { send: m.send } }
   return { ensurePopupWindow: async () => { if (m.ready) await m.ready; return win }, getPopupWindow: () => win,
-    getPopupPresentation: () => ({ clickThrough: m.presentation.mock.lastCall?.[1] === true }),
+    getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.presentation.mock.lastCall?.[1] === true }),
     applyPopupWindowLayout: vi.fn(), setPopupPresentation: m.presentation }
 })
 import { showCurrentChampionGuide, hideCurrentChampionGuide } from '../../src/main/modules/champion-guide.ts'
 beforeEach(() => { vi.clearAllMocks(); m.state = { phase: 'InProgress', selectedChampionId: 112, lastChampionId: 145, revision: 1 }; m.hideInGame = true; m.showDetails = true; m.ready = null })
 describe('current champion guide', () => {
+  it('自动建议仅在本人英雄、游戏前台且没有其他攻略时短暂显示，全窗点击穿透', async () => {
+    vi.useFakeTimers()
+    try {
+      const show = () => showCurrentChampionGuide('advisor', () => true, 112)
+      m.auto = false
+      expect((await show()).success).toBe(false)
+      m.auto = true
+      m.frontmost = false
+      expect((await show()).success).toBe(false)
+      m.frontmost = true
+      m.visible = true
+      expect((await show()).success).toBe(false)
+      m.visible = false
+      expect((await showCurrentChampionGuide('advisor', () => true, 145)).success).toBe(false)
+      expect((await showCurrentChampionGuide('advisor', () => false, 112)).success).toBe(false)
+      expect((await show()).success).toBe(true)
+      expect(m.show).toHaveBeenCalledOnce()
+      expect(m.presentation).toHaveBeenCalledWith(true, true, true)
+      expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ dataSource: 'live-advice', presentation: 'quick-guide' }))
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(m.hide).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
   it('explicitly opens the current hero even when automatic display is disabled', async () => {
     m.showDetails = false
     expect((await showCurrentChampionGuide()).success).toBe(true)

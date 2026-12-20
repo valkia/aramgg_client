@@ -582,6 +582,7 @@ export class LCUService {
     readSubset: () => this.subsetChampions.read(),
   })
   private active: boolean = false
+  private itemSetWrite: Promise<unknown> | null = null
   private url: string | null = null
   private token: string | null = null
   private port: string | null = null
@@ -846,7 +847,8 @@ export class LCUService {
       return this.authRefreshPromise
     }
 
-    this.authRefreshPromise = this.loadAndVerifyAuth(forceRefresh)
+    // 失败冷却结束后跳过旧进程缓存，避免重启游戏后反复探测已失效的端口。
+    this.authRefreshPromise = this.loadAndVerifyAuth(forceRefresh || this.lastFailTime > 0)
     try {
       return await this.authRefreshPromise
     } catch (error) {
@@ -884,6 +886,8 @@ export class LCUService {
     try {
       const res = await axios.get<ChampSelectSession>(this.urls.curSession, {
         ...this.auth,
+        proxy: false,
+        timeout: 5000,
         httpsAgent: this.httpsAgent,
         validateStatus: (status) => status < 500,
       })
@@ -1047,6 +1051,7 @@ export class LCUService {
     try {
       const res = await axios.get(this.urls.currentSummoner, {
         ...this.auth,
+        proxy: false,
         httpsAgent: this.httpsAgent,
         validateStatus: (status) => status < 500,
         timeout: 5000,
@@ -1066,11 +1071,21 @@ export class LCUService {
     }
   }
 
-  async syncItemSets(itemSets: any[]): Promise<{
+  async syncItemSets(itemSets: any[]) {
+    // 自动和手动应用共用同一个读改写队列，防止两个请求同时追加。
+    while (this.itemSetWrite) await this.itemSetWrite.catch(() => {})
+    const write = this.writeItemSets(itemSets)
+    this.itemSetWrite = write
+    try { return await write }
+    finally { this.itemSetWrite = null }
+  }
+
+  private async writeItemSets(itemSets: any[]): Promise<{
     success: boolean
     summonerId?: number
     status?: number
-    method?: 'put'
+    method?: 'put' | 'post' | 'existing'
+    writtenItemSetCount?: number
     removedCount?: number
     itemSetCount?: number
     error?: string
@@ -1087,7 +1102,9 @@ export class LCUService {
       return { success: false, error: 'LCU 未连接' }
     }
 
+    const auth = this.auth
     const summoner = await this.getCurrentSummoner()
+    if (this.auth !== auth || !this.urls) return { success: false, error: 'LCU 未连接' }
     const summonerId = Number(summoner?.summonerId ?? summoner?.accountId ?? summoner?.id)
     if (!Number.isFinite(summonerId) || summonerId <= 0) {
       return { success: false, error: '未获取到当前召唤师 ID' }
@@ -1099,24 +1116,21 @@ export class LCUService {
     const isManagedAramggItemSet = (set: any) => {
       const setUid = String(set?.uid || '')
       const setTitle = String(set?.title || '')
-      const blocks = Array.isArray(set?.blocks) ? set.blocks : []
-
-      return (
-        setUid.startsWith('aramgg-') ||
-        setTitle.startsWith('ARAMGG ARAM ') ||
-        blocks.some((block: any) => String(block?.type || '').startsWith('ARAMGG '))
-      )
+      // 用户复制的单个分组不能作为删除整套出装的依据。
+      return setUid.startsWith('aramgg-') || (!setUid && setTitle.startsWith('ARAMGG ARAM '))
     }
 
+    const options = {
+      ...auth, httpsAgent: this.httpsAgent, proxy: false as const, maxRedirects: 0,
+      validateStatus: (status: number) => status < 500, timeout: 5000,
+    }
     try {
-      const current = await axios.get(endpoint, {
-        ...this.auth,
-        httpsAgent: this.httpsAgent,
-        validateStatus: (status) => status < 500,
-        timeout: 5000,
-      })
-      const currentPayload = current.data && typeof current.data === 'object' ? current.data : {}
-      const currentItemSets = Array.isArray(currentPayload.itemSets) ? currentPayload.itemSets : []
+      const current = await axios.get(endpoint, options)
+      if (this.auth !== auth || current.status !== 200 || !Array.isArray(current.data?.itemSets)) {
+        return { success: false, status: current.status, error: 'LCU 装备方案读取失败' }
+      }
+      const currentPayload = current.data
+      const currentItemSets: any[] = currentPayload.itemSets
       const nextItemSets = currentItemSets.filter((set: any) => !isManagedAramggItemSet(set))
       const removedCount = currentItemSets.length - nextItemSets.length
 
@@ -1130,7 +1144,7 @@ export class LCUService {
       }
 
       logger.info('[LCU] item set sync payload prepared', {
-        summonerId,
+        payloadBytes: Buffer.byteLength(JSON.stringify(payload)),
         championId,
         incomingCount: managedItemSets.length,
         uids: managedItemSets.map((itemSet) => itemSet?.uid || null),
@@ -1144,12 +1158,7 @@ export class LCUService {
         ),
       })
 
-      const putResult = await axios.put(endpoint, payload, {
-        ...this.auth,
-        httpsAgent: this.httpsAgent,
-        validateStatus: (status) => status < 500,
-        timeout: 5000,
-      })
+      const putResult = await axios.put(endpoint, payload, options)
 
       if (putResult.status >= 200 && putResult.status < 300) {
         return {
@@ -1157,23 +1166,52 @@ export class LCUService {
           summonerId,
           status: putResult.status,
           method: 'put',
+          writtenItemSetCount: managedItemSets.length,
           removedCount,
           itemSetCount: nextItemSets.length,
         }
       }
 
-      logger.warn('[LCU] item set PUT failed', {
-        status: putResult.status,
-        data: putResult.data || null,
-      })
+      logger.warn('[LCU] item set PUT failed', { status: putResult.status })
+      // 大型装备库可能连一套新增方案也无法整库回写。只追加首选方案，
+      // 不拆分 PUT，不删除玩家数据，下一次完整同步时回收临时方案。
+      if (putResult.status === 413 && auth === this.auth && Number.isSafeInteger(championId) &&
+          championId > 0 && firstItemSet?.uid === 'aramgg-aram-current' && firstItemSet.blocks?.length) {
+        const single = { ...firstItemSet, uid: `aramgg-aram-fallback-${championId}` }
+        const forChampion = (set: any) => set?.uid === single.uid ||
+          (set?.title?.startsWith?.('ARAMGG ARAM ') && Number(set.associatedChampions?.[0]) === championId)
+        const sameBuild = (set: any) => forChampion(set) && set.title === single.title &&
+          Number(set.associatedChampions?.[0]) === championId && Array.isArray(set.blocks) &&
+          set.blocks.length === single.blocks.length && set.blocks.every((block: any, i: number) =>
+            block?.type === single.blocks[i].type && Array.isArray(block.items) &&
+            block.items.length === single.blocks[i].items.length && block.items.every((item: any, j: number) =>
+              String(item.id) === String(single.blocks[i].items[j].id) && item.count === single.blocks[i].items[j].count))
+        if (currentItemSets.some(sameBuild)) {
+          return { success: true, summonerId, method: 'existing', status: current.status,
+            removedCount: 0, itemSetCount: currentItemSets.length, writtenItemSetCount: 0 }
+        }
+        if (!currentItemSets.some(forChampion)) {
+          const added = await axios.post(endpoint, single, options)
+          if (added.status >= 200 && added.status < 300 && auth === this.auth) {
+            const check = await axios.get(endpoint, options)
+            const sets = check.data?.itemSets
+            if (check.status === 200 && auth === this.auth && Array.isArray(sets) && sets.some(sameBuild)) {
+              logger.info('[LCU] single item set verified after 413', { championId, count: sets.length })
+              return { success: true, summonerId, method: 'post', status: added.status,
+                removedCount: 0, itemSetCount: sets.length, writtenItemSetCount: 1 }
+            }
+          }
+          logger.warn('[LCU] single item set not confirmed', { championId, status: added.status })
+        }
+      }
 
       return {
         success: false,
         summonerId,
         status: putResult.status,
         method: 'put',
-        removedCount,
-        itemSetCount: nextItemSets.length,
+        removedCount: 0,
+        itemSetCount: currentItemSets.length,
         error: `LCU item set PUT failed: ${putResult.status}`,
       }
     } catch (error) {
@@ -1188,15 +1226,7 @@ export class LCUService {
     }
   }
 
-  async syncItemSet(itemSet: any): Promise<{
-    success: boolean
-    summonerId?: number
-    status?: number
-    method?: 'put'
-    removedCount?: number
-    itemSetCount?: number
-    error?: string
-  }> {
+  async syncItemSet(itemSet: any) {
     return this.syncItemSets([itemSet])
   }
 
@@ -1282,6 +1312,7 @@ export class LCUService {
     try {
       const res = await axios.get<GameflowPhase>(this.urls.gameflowPhase, {
         ...this.auth,
+        proxy: false,
         httpsAgent: this.httpsAgent,
         validateStatus: (status) => status < 500,
         timeout: 5000, // 添加超时

@@ -404,6 +404,7 @@ function formatInstallError(reason: string | null | undefined): string {
 
 async function installCurrentItemSets(itemSets: any[], championKey: string): Promise<{
   success: boolean
+  writtenItemSetCount?: number
   error: string | null
   method: string | null
   status: number | null
@@ -428,6 +429,7 @@ async function installCurrentItemSets(itemSets: any[], championKey: string): Pro
 
     return {
       success: result.success,
+      writtenItemSetCount: result.writtenItemSetCount,
       error: result.success ? null : result.error || 'LCU 装备同步失败',
       method: result.method || null,
       status: result.status || null,
@@ -528,7 +530,7 @@ async function installChampionItemSet(
       lcuItemSetCount: installResult.itemSetCount,
       localRemovedCount: installResult.localRemovedCount,
       localWrittenCount: installResult.localWrittenCount,
-      writtenItemSetCount: installResult.success ? buildItemSets.itemSets.length : 0,
+      writtenItemSetCount: installResult.success ? installResult.writtenItemSetCount ?? buildItemSets.itemSets.length : 0,
       success: installResult.success,
       reason: installResult.success ? undefined : installResult.error || '装备推荐写入失败',
     }

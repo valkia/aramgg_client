@@ -1,4 +1,4 @@
-import type { GameflowPhase } from '../../../shared/ipc-contract.ts'
+import type { GameflowPhase, OperationResult } from '../../../shared/ipc-contract.ts'
 import type {
   LiveAdvisorAnalyzeOptions,
   LiveAdvisorAnalyzeResult,
@@ -13,6 +13,7 @@ import autoScreenshotService from '../../auto-screenshot-service.ts'
 import store from '../../modules/app-store.ts'
 import logger from '../../modules/logger.ts'
 import { notifyAllWindows } from '../../modules/window-manager.ts'
+import { showCurrentChampionGuide } from '../../modules/champion-guide.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import type { PostGameSharePosterData } from '../post-game-share.ts'
 import {
@@ -26,10 +27,13 @@ import {
   syncSnapshotPersistedAugments,
 } from './helpers/session-augments-store.ts'
 import { readLiveAdvisorPlayer } from './live-snapshot.ts'
-import { analyzeLiveMatch, collectLiveAdvisorSnapshot, hasLiveAdvisorApiKey } from './service.ts'
+import { analyzeLiveMatch, checkLiveAdvisorCredits, collectLiveAdvisorSnapshot, hasLiveAdvisorApiKey } from './service.ts'
 
 const POLL_MS = 2000
 const RECAP_KEY = 'liveAdvisor.lastRecap'
+const QUOTA_RESET_KEY = 'liveAdvisor.quotaResetAt'
+const DAY_MS = 86_400_000
+const DEATH_DEDUP_MS = 10_000
 type Player = NonNullable<ReturnType<typeof readLiveAdvisorPlayer>>
 type GameTrigger = Exclude<LiveAdvisorTrigger, 'manual'>
 type AutoTrigger = { pending: boolean; retried: boolean }
@@ -40,6 +44,7 @@ type Match = {
   selection: Selection | null
   death: AutoTrigger | null
   autoRequestAfter: number
+  lastAnalysis?: { at: number; input: string }
   snapshot: LiveAdvisorMatchSnapshot | null
   timeline: LiveAdvisorRecap['timeline']
   lastAdvice: LiveAdvisorRecap['lastAdvice']
@@ -58,9 +63,78 @@ let unsubscribeAugmentEvents: (() => void) | null = null
 let analysisInFlight = false
 let pollInFlight = false
 let pollPending = false
-let state: LiveAdvisorSessionUpdate = { revision: 0, snapshot: null, trigger: null, analyzing: false, result: null }
+let state: LiveAdvisorSessionUpdate | undefined
+let keyRevision = 0
+let resetTimer: ReturnType<typeof setTimeout> | null = null
+let quotaCheck: Promise<OperationResult> | null = null
 
-export const getLiveAdvisorSession = () => state
+// 服务端按 UTC 自然日扣费。暂停跨对局、跨重启，只持久化时间。
+function nextQuotaReset(now: number) {
+  return (Math.floor(now / DAY_MS) + 1) * DAY_MS
+}
+
+function scheduleReset(at: number | null) {
+  if (resetTimer) clearTimeout(resetTimer)
+  resetTimer = at === null ? null : setTimeout(() => setQuotaReset(null), Math.max(0, at - Date.now()))
+  resetTimer?.unref()
+}
+
+function setQuotaReset(at: number | null) {
+  if (sessionState().quotaResetAt === at) return
+  quotaCheck = null
+  scheduleReset(at)
+  try {
+    if (at === null) store.delete(QUOTA_RESET_KEY)
+    else store.set(QUOTA_RESET_KEY, at)
+  } catch {
+    logger.warn('[live-advisor] quota pause persistence failed')
+  }
+  publish({ quotaResetAt: at, result: null })
+  if (at === null && match && isCurrent(match)) wakePollNow(match)
+}
+
+function sessionState(): LiveAdvisorSessionUpdate {
+  if (!state) {
+    const saved = store.get(QUOTA_RESET_KEY)
+    const quotaResetAt = typeof saved === 'number' && saved === nextQuotaReset(Date.now()) ? saved : null
+    state = { revision: 0, quotaResetAt, snapshot: null, trigger: null, analyzing: false, result: null }
+    scheduleReset(quotaResetAt)
+  }
+  return state
+}
+
+export function onLiveAdvisorKeyChanged(configured = false) {
+  keyRevision++
+  quotaCheck = null
+  if (configured && getLiveAdvisorSession().quotaResetAt) void refreshLiveAdvisorQuota(true)
+  else setQuotaReset(null)
+  if (match) {
+    match.autoRequestAfter = 0
+    match.lastAnalysis = undefined
+  }
+}
+
+export async function refreshLiveAdvisorQuota(keyChanged = false): Promise<OperationResult> {
+  if (!getLiveAdvisorSession().quotaResetAt) return { success: true }
+  if (quotaCheck) return quotaCheck
+  const check = checkLiveAdvisorCredits().catch(() => null).then(available => {
+    if (quotaCheck !== check) return { success: false }
+    if (available === false) return { success: false, error: 'quota_exceeded' }
+    // 换 Key 时查询失败不沿用上一账号的暂停，交给下次正常分析校验。
+    if (available || keyChanged) setQuotaReset(null)
+    return { success: available === true }
+  })
+  quotaCheck = check
+  try { return await check }
+  finally { if (quotaCheck === check) quotaCheck = null }
+}
+
+export function getLiveAdvisorSession() {
+  // 电脑休眠后计时器可能尚未触发。
+  const { quotaResetAt } = sessionState()
+  if (quotaResetAt && Date.now() >= quotaResetAt) setQuotaReset(null)
+  return sessionState()
+}
 export const getLiveAdvisorRecap = () => (store.get(RECAP_KEY) as LiveAdvisorRecap | undefined) ?? null
 export const getLiveAdvisorRecapToken = () => match
 
@@ -73,7 +147,8 @@ export function deleteLiveAdvisorRecap(endedAt: unknown) {
 }
 
 function publish(update: Partial<LiveAdvisorSessionUpdate>) {
-  state = { ...state, ...update, revision: state.revision + 1 }
+  const previous = sessionState()
+  state = { ...previous, ...update, revision: previous.revision + 1 }
   notifyAllWindows('live-advisor-session-changed', state)
 }
 
@@ -191,8 +266,13 @@ function recordTriggers(current: Match, player: Player, candidateIds: number[]):
 }
 
 function canAnalyzeAutomatically(current: Match) {
-  return !analysisInFlight && Date.now() >= current.autoRequestAfter &&
+  return !getLiveAdvisorSession().quotaResetAt && !analysisInFlight && Date.now() >= current.autoRequestAfter &&
     (current.death?.pending || current.selection?.pending) && hasLiveAdvisorApiKey()
+}
+
+function analysisInput(snapshot: LiveAdvisorMatchSnapshot) {
+  // 不因游戏时钟走动重复扣费，金币、装备、阵容和候选变化仍需分析。
+  return JSON.stringify([snapshot.locale, snapshot.request], (key, value) => key === 'gameTimeSeconds' ? undefined : value)
 }
 
 async function poll(current: Match) {
@@ -223,7 +303,7 @@ async function poll(current: Match) {
         : undefined
       const snapshot = syncSnapshotPersistedAugments(store, rawSnapshot, player.gameTimeSeconds, restore)
       current.snapshot = snapshot
-      publish({ snapshot, trigger: triggers.at(-1) ?? state.trigger })
+      publish({ snapshot, trigger: triggers.at(-1) ?? sessionState().trigger })
     } else if (canAnalyze) return
   }
   const snapshot = current.snapshot
@@ -236,6 +316,8 @@ async function poll(current: Match) {
     void runAnalysis({}, current, snapshot, selection)
   } else if (death?.pending) {
     death.pending = false
+    const recent = current.lastAnalysis
+    if (recent && Date.now() - recent.at < DEATH_DEDUP_MS && recent.input === analysisInput(snapshot)) return
     void runAnalysis({}, current, snapshot, death)
   }
 }
@@ -248,11 +330,20 @@ async function runAnalysis(
 ): Promise<LiveAdvisorAnalyzeResult> {
   if (analysisInFlight) return { success: false, errorCode: 'analysis_in_progress' }
   analysisInFlight = true
+  const revision = keyRevision
+  const started = Date.now()
   const selection = current?.selection ?? null
   const trigger = autoTrigger ? (autoTrigger === selection ? 'augments' : 'death') : 'manual'
   if (current && isCurrent(current)) publish({ analyzing: true, result: null, ...(!snapshot ? { trigger: 'manual' } : {}) })
   try {
     const result = await analyzeLiveMatch(options, snapshot)
+    if (revision !== keyRevision) return result
+    if (result.errorCode === 'quota_exceeded') {
+      const reset = nextQuotaReset(started)
+      if (reset > Date.now()) setQuotaReset(reset)
+    } else if (result.success) {
+      setQuotaReset(null)
+    }
     if (!current || current !== match) return result
     const limiterUnavailable = result.errorCode === 'advisor_rate_limit_unavailable'
     const retryAfter = result.quota?.retryAfterSeconds
@@ -265,6 +356,7 @@ async function runAnalysis(
     }
     if (result.snapshot?.source === 'live-client') {
       if (result.success && result.data) {
+        if (autoTrigger) current.lastAnalysis = { at: started, input: analysisInput(result.snapshot) }
         applyAdviceToMatch({ target: current, trigger, snapshot: result.snapshot, data: result.data, selection })
         if (current.recap) saveRecap(current)
       }
@@ -279,6 +371,21 @@ async function runAnalysis(
       }
     }
     if (isCurrent(current)) publish({ result, snapshot: current.snapshot })
+    if (autoTrigger && result.success && result.snapshot?.source === 'live-client' &&
+        (result.data?.itemRecommendation?.nextItems.length || result.data?.augmentRecommendation?.candidates.some(choice => choice.found))) {
+      const advised = result.snapshot
+      const stillWanted = () => {
+        if (revision !== keyRevision || !isCurrent(current) || sessionState().result !== result) return false
+        if (trigger === 'death') return current.death === autoTrigger && current.player?.isDead === true
+        return current.selection === autoTrigger && current.candidateKey === advised.request.candidateAugments?.join(',') &&
+          autoScreenshotService.getLiveAdvisorAugmentState().candidateAugments.join(',') === current.candidateKey
+      }
+      if (stillWanted()) {
+        void showCurrentChampionGuide('advisor', stillWanted, advised.summary.myChampionId)
+          .then(({ success }) => logger.debug('[live-advisor] quick advice', { trigger, shown: success }))
+          .catch(() => logger.warn('[live-advisor] quick advice window unavailable'))
+      }
+    }
     return result
   } catch (error) {
     logger.warn('[live-advisor] analysis interrupted', (error as Error).message)

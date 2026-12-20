@@ -3,6 +3,7 @@ import { app, globalShortcut, BrowserWindow } from 'electron'
 import { showCurrentChampionGuide } from './champion-guide.ts'
 import { startTabGuideMonitor, stopTabGuideMonitor } from './tab-champion-guide.ts'
 import { applyLiveAdvisorFinalStats, getLiveAdvisorRecapToken, setLiveAdvisorGameflow } from '../services/live-advisor/session.ts'
+import { readLiveAdvisorPlayer } from '../services/live-advisor/live-snapshot.ts'
 import { getLolGameStatus } from '../screenshot.ts'
 import { registerIpcHandlers } from './ipc-handlers.ts'
 import {
@@ -96,6 +97,7 @@ const GAMEFLOW_AUGMENT_ANALYSIS_PHASE = 'InProgress'
 const GAMEFLOW_POLL_FALLBACK_INTERVAL_MS = 1000
 const GAMEFLOW_TOKEN_REFRESH_INTERVAL_MS = 60000
 const GAMEFLOW_WS_STALE_MS = 15000
+const LIVE_FALLBACK_INTERVAL_MS = 5000
 const GAMEFLOW_WS_RECONNECT_BASE_MS = 2000
 const GAMEFLOW_WS_RECONNECT_MAX_MS = 30000
 const GAME_API_DIAGNOSTIC_INTERVAL_MS = 15000
@@ -157,8 +159,6 @@ export async function init({ startBackgroundServices = true } = {}) {
 
     // 注册 IPC 处理器
     registerIpcHandlers(process.env.NODE_ENV === 'development')
-    // 仅 macOS 启动按住 Tab 速查的轮询；其他平台直接返回。
-    startTabGuideMonitor()
 
     // 创建主窗口
     const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
@@ -200,6 +200,7 @@ export async function init({ startBackgroundServices = true } = {}) {
     if (!startBackgroundServices) {
         return { mainWindow, popupWindow, toggleMainWindow }
     }
+    startTabGuideMonitor()
     startPerformanceMonitor()
 
     initializeAppUpdateService({ isDev })
@@ -882,7 +883,7 @@ async function resolveInProgressChampion(lcuService) {
         : null
 }
 
-async function recoverChampionInsightForInProgress(lcuService, reason) {
+async function recoverChampionInsightForInProgress(lcuService, reason, liveData = null) {
     if (inProgressChampionRecoveryInFlight) {
         return
     }
@@ -908,7 +909,9 @@ async function recoverChampionInsightForInProgress(lcuService, reason) {
     const revision = getChampionMonitorState().revision
 
     try {
-        const resolved = await resolveInProgressChampion(lcuService)
+        const resolved = liveData
+            ? await resolveChampionIdFromLiveClientData(liveData, null)
+            : await resolveInProgressChampion(lcuService)
         if (getChampionMonitorState().phase !== 'InProgress' || getChampionMonitorState().revision !== revision) {
             return
         }
@@ -926,7 +929,6 @@ async function recoverChampionInsightForInProgress(lcuService, reason) {
             championId,
             reason,
             source: resolved?.source || null,
-            matchedPlayer: resolved?.matchedPlayer || null,
             championName: resolved?.championName || null,
             status: resolved?.status || null,
             durationMs: Date.now() - startedAt,
@@ -1043,6 +1045,8 @@ async function autoApplyAramItemSetForChampion(championId, reason) {
             reason,
             success: result?.success || false,
             skipped: result?.skipped || false,
+            lcuStatus: result?.lcuStatus,
+            lcuMethod: result?.lcuMethod,
             error: result?.error || null,
             writtenItemSetCount: result?.writtenItemSetCount ?? null,
             durationMs: result?.durationMs ?? null,
@@ -1209,11 +1213,46 @@ async function initGameFlowMonitor() {
         let pollInFlight = false
         let websocketObservationRevision = 0
 
+        let lastLiveProbe = -Infinity
+        let liveMisses = 0
+        let liveOnly = false
         const handleGameflowPhase = async (phase, source) => {
-            const connectionState = observeLcuGameflow(phase, lcuService.isActive())
-            if (!connectionState.phase) {
-                return
+            // 部分玩家进入游戏后会关闭大厅。仅接受本机可核验的玩家和对局，
+            // 不用上一局的英雄或仅凭窗口名伪造 LCU 连接成功。
+            let liveData = null
+            let endedLocally = false
+            if (phase == null || phase === 'None' || phase === 'Reconnect') {
+                const playing = gameSessionCoordinator.getState().phase === 'InProgress'
+                if (Date.now() - lastLiveProbe >= LIVE_FALLBACK_INTERVAL_MS) {
+                    const revision = websocketObservationRevision
+                    lastLiveProbe = Date.now()
+                    const sample = await lcuService.getLiveClientAllGameData().catch(() => null)
+                    if (lcuGameflowMonitorStopping || revision !== websocketObservationRevision) return
+                    if (sample?.status === 200 && readLiveAdvisorPlayer(sample.data)) {
+                        liveData = sample.data
+                        liveOnly = true
+                        liveMisses = 0
+                        phase = 'InProgress'
+                        source = 'live-client'
+                    } else if (playing && ++liveMisses >= 2) {
+                        liveOnly = false
+                        endedLocally = true
+                        phase = 'None'
+                    }
+                }
+                if (playing && !endedLocally && !liveData) {
+                    if (!liveOnly) observeLcuGameflow(null, lcuService.isActive())
+                    return
+                }
+            } else {
+                lastLiveProbe = -Infinity
+                liveOnly = false
+                liveMisses = 0
             }
+            const connectionState = liveData
+                ? setLcuConnectionState('liveOnly', 'InProgress')
+                : observeLcuGameflow(phase, lcuService.isActive())
+            if (!connectionState.phase && !endedLocally) return
 
             observeGameDiagnosticPhase(phase, source)
             autoScreenshotService.setGameflowPhase(phase)
@@ -1230,6 +1269,12 @@ async function initGameFlowMonitor() {
                 notifyAllWindows('game-phase-changed', { phase: currentPhase, prevPhase })
                 clearAugmentOverlayForPhase(currentPhase)
                 void logReadOnlyGameApiDiagnostics(lcuService, currentPhase, `phase-change:${source}`, true)
+                if (endedLocally) {
+                    resetChampSelectItemSetState('live-client ended')
+                    autoScreenshotService.clearAugmentState('live-client ended')
+                    stopAutoScreenshotForGame('live-client ended')
+                    return
+                }
                 if (currentPhase === 'Lobby' || currentPhase === 'None') {
                     requestLocalMatchHistoryBackgroundSync(`phase-change:${currentPhase}`)
                 }
@@ -1261,9 +1306,7 @@ async function initGameFlowMonitor() {
                         logger.info('游戏进行中 - 启动自动截图来检测海克斯选择')
                         notifyAllWindows('game-in-progress', {})
                         resetChampSelectItemSetState('LCU phase InProgress')
-                        void recoverChampionInsightForInProgress(lcuService, 'LCU phase InProgress')
-                        void capturePostGameShareSnapshot(lcuService, 'LCU phase InProgress')
-                        await startAutoScreenshotForGame('LCU phase InProgress')
+                        // 首次进入和后续心跳共用下方恢复逻辑，避免重复启动。
                         break
                     case 'ENTER_WAITING_FOR_STATS':
                         logger.info('游戏已结束')
@@ -1292,9 +1335,9 @@ async function initGameFlowMonitor() {
 
             if (phase === GAMEFLOW_AUGMENT_ANALYSIS_PHASE) {
                 void logReadOnlyGameApiDiagnostics(lcuService, phase, `heartbeat:${source}`)
-                void capturePostGameShareSnapshot(lcuService, `heartbeat:${source}`)
+                if (!liveOnly) void capturePostGameShareSnapshot(lcuService, `heartbeat:${source}`)
                 if (lastInProgressInsightChampionId == null) {
-                    void recoverChampionInsightForInProgress(lcuService, 'LCU phase InProgress heartbeat')
+                    void recoverChampionInsightForInProgress(lcuService, `InProgress:${source}`, liveData)
                 }
                 await startAutoScreenshotForGame('LCU phase InProgress')
             } else if (phase === 'None') {
@@ -1344,15 +1387,16 @@ async function initGameFlowMonitor() {
                         onOpen: () => {
                             websocketObservationRevision += 1
                             websocketConnected = true
-                            setLcuConnectionState('connected', getLcuConnectionState().phase)
-                            websocketLastEventAt = Date.now()
+                            if (!liveOnly) setLcuConnectionState('connected', getLcuConnectionState().phase)
+                            // 订阅成功不代表已收到当前阶段，重连后必须先补读一次。
+                            websocketLastEventAt = 0
                             websocketReconnectAttempts = 0
                             logger.info('LCU OnJsonApiEvent WebSocket 已订阅 gameflow phase')
                         },
                         onClose: (reason) => {
                             websocketObservationRevision += 1
                             websocketConnected = false
-                            setLcuConnectionState('checking')
+                            if (!liveOnly) setLcuConnectionState('checking')
                             lcuGameflowSubscription = null
                             if (!lcuGameflowMonitorStopping) {
                                 logger.debug(`LCU OnJsonApiEvent WebSocket 已关闭: ${reason}`)
@@ -1367,7 +1411,7 @@ async function initGameFlowMonitor() {
 
                 if (!subscription) {
                     websocketConnected = false
-                    if (!lcuService.isActive()) setLcuConnectionState('disconnected')
+                    if (!liveOnly && !lcuService.isActive()) setLcuConnectionState('disconnected')
                     scheduleWebSocketReconnect('lcu-auth-unavailable')
                     return
                 }
@@ -1375,7 +1419,7 @@ async function initGameFlowMonitor() {
                 lcuGameflowSubscription = subscription
             } catch (error) {
                 websocketConnected = false
-                setLcuConnectionState(lcuService.isActive() ? 'unavailable' : 'disconnected')
+                if (!liveOnly) setLcuConnectionState(lcuService.isActive() ? 'unavailable' : 'disconnected')
                 logger.debug('LCU OnJsonApiEvent WebSocket 初始化失败:', error.message)
                 scheduleWebSocketReconnect('connect-error')
             } finally {
@@ -1383,8 +1427,13 @@ async function initGameFlowMonitor() {
             }
         }
 
-        const initialPhase = await lcuService.getGameflowPhase()
-        await handleGameflowPhase(initialPhase, 'initial')
+        try {
+            const initialPhase = await lcuService.getGameflowPhase().catch(() => null)
+            await handleGameflowPhase(initialPhase, 'initial')
+        } catch (error) {
+            logger.warn('首次读取对局失败，继续后台重试', error.message)
+        }
+        if (lcuGameflowMonitorStopping) return
         void connectGameflowWebSocket()
 
         lcuPollingTimer = setInterval(async () => {
@@ -1401,7 +1450,7 @@ async function initGameFlowMonitor() {
                     // stale-endpoint discovery while League is closed.
                     currentAuth = await lcuService.getAuthToken(false)
                     if (lcuGameflowMonitorStopping) return
-                    if (!currentAuth) setLcuConnectionState('disconnected')
+                    if (!currentAuth && !liveOnly) setLcuConnectionState('disconnected')
                     lastTokenRefreshAt = now
 
                     if (currentAuth && currentAuth.url !== lastAuthUrl) {
@@ -1414,7 +1463,7 @@ async function initGameFlowMonitor() {
                 }
 
                 const websocketFresh =
-                    websocketConnected &&
+                    websocketConnected && !liveOnly && websocketLastEventAt > 0 &&
                     lcuGameflowSubscription?.isConnected() &&
                     now - websocketLastEventAt <= GAMEFLOW_WS_STALE_MS
 
@@ -1431,7 +1480,7 @@ async function initGameFlowMonitor() {
                     }
                 }
 
-                if (gameSessionCoordinator.getState().phase === 'ChampSelect') {
+                if (gameSessionCoordinator.getState().phase === 'ChampSelect' && getLcuConnectionState().phase === 'ChampSelect') {
                     await pollChampSelectSnapshot(lcuService, 'champ-select-poll')
                 }
             } catch (error) {
@@ -1462,6 +1511,7 @@ async function runQuitCleanup(reason = 'app quit') {
     stopPerformanceMonitor(reason)
 
     stopGameflowMonitorRuntime('app will quit')
+    stopTabGuideMonitor()
     stopLocalMatchHistoryBackgroundSync()
 
     if (autoScreenshotService && autoScreenshotService.isRunning) {
@@ -1498,7 +1548,6 @@ function registerAppEvents() {
         // macOS Quit & Reopen must not be blocked by the titlebar confirmation.
         if (process.platform === 'darwin') {
             allowMainWindowClose()
-            stopTabGuideMonitor()
         }
         if (isAppUpdateInstallInProgress()) {
             logger.info('[app] before-quit allowed for app update install')

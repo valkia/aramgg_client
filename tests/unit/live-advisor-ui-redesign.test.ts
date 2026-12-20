@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import LiveAdvisorPanel from '../../src/renderer/components/LiveAdvisorPanel.vue'
+import LiveAdvisorConfig from '../../src/renderer/components/LiveAdvisorConfig.vue'
 import LiveAdvisorRecap from '../../src/renderer/components/LiveAdvisorRecap.vue'
 import { messages } from '../../src/renderer/i18n/messages.ts'
 
@@ -13,11 +14,19 @@ const mocks = vi.hoisted(() => ({
   getKeyStatus: vi.fn(),
   getMatchSnapshot: vi.fn(),
   getSession: vi.fn(),
+  refreshQuota: vi.fn(),
+  openExternal: vi.fn(),
+  preview: vi.fn(),
+  savePreference: vi.fn(),
+  analyze: vi.fn(),
 }))
 
 vi.mock('../../src/renderer/native/electron-api.ts', () => ({
   hasElectronAPI: () => true,
   electronAPI: {
+    shell: { openExternal: mocks.openExternal },
+    diagnostics: { testShowQuickGuide: mocks.preview },
+    store: { get: async () => false, set: mocks.savePreference },
     events: {
       on: (channel: string, listener: (value: unknown) => void) => {
         if (!mocks.listeners.has(channel)) mocks.listeners.set(channel, new Set())
@@ -26,11 +35,13 @@ vi.mock('../../src/renderer/native/electron-api.ts', () => ({
       },
     },
     liveAdvisor: {
+      analyze: mocks.analyze,
       getRecap: mocks.getRecap,
       deleteRecap: mocks.deleteRecap,
       getKeyStatus: mocks.getKeyStatus,
       getMatchSnapshot: mocks.getMatchSnapshot,
       getSession: mocks.getSession,
+      refreshQuota: mocks.refreshQuota,
     },
   },
 }))
@@ -57,6 +68,93 @@ function makeI18n() {
 }
 
 describe('live advisor UI redesign & tier augment targets', () => {
+  it('首页未配置 Key 时可免费预览，无任何分析请求', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: {} })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: false, apiOrigin: 'https://data.dtodo.cn' } })
+    mocks.preview.mockResolvedValue({ success: true })
+    wrapper = mount(LiveAdvisorConfig, { global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('免费获取 API Key')
+    expect(wrapper.text()).toContain('本地推荐')
+    expect(wrapper.text()).not.toContain('测试连接')
+    await wrapper.findAll('button').find(b => b.text().includes('不扣点'))!.trigger('click')
+    await flushPromises()
+    expect(mocks.preview).toHaveBeenCalledOnce()
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+
+  it('读取已关闭的弹窗设置，切换仅保存本地偏好', async () => {
+    vi.stubGlobal('electronAPI', { store: {}, liveAdvisor: {} })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, apiOrigin: 'https://data.dtodo.cn' } })
+    wrapper = mount(LiveAdvisorConfig, { global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    const toggle = wrapper.get('input[type=checkbox]')
+    expect((toggle.element as HTMLInputElement).checked).toBe(false)
+    await toggle.setValue(true)
+    expect(mocks.savePreference).toHaveBeenCalledExactlyOnceWith('liveAdvisor.showQuickAdvice', true)
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+  it('额度不足时保留本地候选，管理额度返回只刷新一次，恢复后移除提示', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, apiOrigin: 'https://data.dtodo.cn' } })
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, locale: 'zh-CN',
+      request: { myChampion: 119, myAugments: [], candidateAugments: [101, 102] },
+      summary: { myChampionId: 119, myChampionName: '德莱文', enemyCount: 5, myItemCount: 2, candidateAugmentCount: 2 },
+    }
+    mocks.getMatchSnapshot.mockResolvedValue({ success: true, data: snapshot })
+    const session = {
+      revision: 1, snapshot, trigger: 'augments', analyzing: false, quotaResetAt: Date.now() + 120000,
+      result: { success: false, errorCode: 'quota_exceeded', httpStatus: 429 },
+    }
+    mocks.getSession.mockResolvedValue(session)
+    mocks.refreshQuota.mockResolvedValueOnce({ success: false, error: 'quota_exceeded' })
+      .mockRejectedValueOnce(new Error('offline'))
+    const panel = mount(LiveAdvisorPanel, {
+      props: { championId: 119, localAugments: LOCAL_AUGMENTS }, global: { plugins: [makeI18n()] },
+    })
+    wrapper = panel
+    await flushPromises()
+    expect(panel.text()).toContain('已暂停自动分析')
+    expect(panel.text()).toContain('北京时间 08:00')
+    expect(panel.text()).toContain('白银强力')
+    expect(panel.text()).toContain('白银次选')
+    const button = (name: string) => panel.findAll('button').find(b => b.text().includes(name))!
+    await button('刷新额度').trigger('click')
+    await flushPromises()
+    expect(panel.text()).toContain('不足 3 点')
+    await button('管理额度').trigger('click')
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://data.dtodo.cn/developer.html?locale=zh-CN&source=client')
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    window.dispatchEvent(new Event('focus'))
+    expect(mocks.refreshQuota).toHaveBeenCalledTimes(2)
+    expect(panel.text()).toContain('未能确认剩余额度')
+    for (const cb of mocks.listeners.get('live-advisor-session-changed')!) {
+      cb({ ...session, revision: 2, quotaResetAt: null, result: null })
+    }
+    await flushPromises()
+    expect(panel.text()).not.toContain('暂停自动分析')
+    expect(panel.text()).toContain('白银强力')
+  })
+
+  it.each(['zh-CN', 'zh-TW', 'en-US'])('快捷卡片和设置显示恢复时间 %s', async locale => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, storageMode: 'safeStorage', apiOrigin: 'https://data.dtodo.cn' } })
+    mocks.getSession.mockResolvedValue({ revision: 3, snapshot: null, trigger: null, analyzing: false, result: null, quotaResetAt: Date.now() + 60000 })
+    const options = { plugins: [createI18n({ legacy: false, locale, messages })] }
+    const reset = locale === 'en-US' ? '00:00 UTC' : '08:00'
+    wrapper = mount(LiveAdvisorPanel, { props: { compact: true, localAugments: LOCAL_AUGMENTS }, global: options })
+    await flushPromises()
+    expect(wrapper.text()).toContain(reset)
+    expect(wrapper.text()).toContain('白银强力')
+    wrapper.unmount()
+    wrapper = mount(LiveAdvisorConfig, { global: options })
+    await flushPromises()
+    expect(wrapper.text()).toContain(reset)
+    expect(mocks.refreshQuota).not.toHaveBeenCalled()
+  })
+
   it('shows 1 recommended augment per rarity tier before choices appear and excludes owned picks', async () => {
     vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
     mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, maskedKey: 'hx_live_****1234', storageMode: 'safeStorage', encryptionAvailable: true, apiOrigin: 'https://data.dtodo.cn' } })

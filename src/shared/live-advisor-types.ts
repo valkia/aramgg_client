@@ -87,6 +87,7 @@ export type LiveAdvisorTrigger = 'match-start' | 'death' | 'respawn' | 'augments
 
 export interface LiveAdvisorSessionUpdate {
   revision: number
+  quotaResetAt: number | null
   snapshot: LiveAdvisorMatchSnapshot | null
   trigger: LiveAdvisorTrigger | null
   analyzing: boolean

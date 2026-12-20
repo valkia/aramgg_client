@@ -185,6 +185,7 @@ const electronAPI: ElectronAPI = {
     clearApiKey: () => ipcRenderer.invoke('live-advisor-clear-api-key'),
     getMatchSnapshot: (options) => ipcRenderer.invoke('live-advisor-get-match-snapshot', options),
     getSession: () => ipcRenderer.invoke('live-advisor-get-session'),
+    refreshQuota: () => ipcRenderer.invoke('live-advisor-refresh-quota'),
     getRecap: () => ipcRenderer.invoke('live-advisor-get-recap'),
     deleteRecap: (endedAt) => ipcRenderer.invoke('live-advisor-delete-recap', endedAt),
     analyze: (options) => ipcRenderer.invoke('live-advisor-analyze', options),

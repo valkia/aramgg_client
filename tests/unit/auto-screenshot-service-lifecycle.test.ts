@@ -60,7 +60,7 @@ vi.mock('../../src/main/modules/window-manager.ts', () => ({
   applyAugmentSidePanelWindowLayout: vi.fn(),
   applyFloatingWindowLayout: vi.fn(),
   raiseOverlayWindow: vi.fn(),
-  refreshVisibleMacAugmentOverlayOrder: vi.fn(),
+  refreshVisibleAugmentOverlayOrder: vi.fn(),
   ensureAugmentOverlayWindows: mocks.prepareWindows,
 }))
 vi.mock('../../src/main/modules/overlay-window-state.ts', () => ({

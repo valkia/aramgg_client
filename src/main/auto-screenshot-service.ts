@@ -31,7 +31,7 @@ import {
     applyFloatingWindowLayout,
     ensureAugmentOverlayWindows,
     raiseOverlayWindow,
-    refreshVisibleMacAugmentOverlayOrder,
+    refreshVisibleAugmentOverlayOrder,
 } from './modules/window-manager.ts'
 import { shouldRaiseOverlayWindow } from './modules/overlay-window-state.ts'
 import store from './modules/app-store.ts'
@@ -661,7 +661,7 @@ class AutoScreenshotService {
         this.isCapturing = true
 
         try {
-            if (this.lastDetectedAugmentIds.length > 0) refreshVisibleMacAugmentOverlayOrder()
+            if (this.lastDetectedAugmentIds.length > 0) refreshVisibleAugmentOverlayOrder()
             const tencentGate = this.enableAnalysis && this.controlOwner === 'gameflow'
                 && this.tencentCaptureRequested && !!this.tencentSource.getCandidates()
             this.tencentCaptureRequested = false
@@ -971,7 +971,7 @@ class AutoScreenshotService {
             const sameLayout = this.lastDetectedAugments.length === slotCount
             if (hasVisibleAugments && (cardCount > 0 ||
                 analysisResult.analysis.augmentGate?.cardFramesVisible === true)) {
-                refreshVisibleMacAugmentOverlayOrder()
+                refreshVisibleAugmentOverlayOrder()
             }
             const confirmedSelectionUi = shouldActivateSelectionCapture({
                 confirmedSelectionUi: isConfirmedAugmentSelectionUi(analysisResult.analysis),

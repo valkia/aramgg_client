@@ -38,6 +38,7 @@
     "compression": "maximum",
     "asar": true,
     "asarUnpack": [
+      "node_modules/@koromix/koffi-win32-x64/**/*",
       "node_modules/sharp/**/*",
       "node_modules/onnxruntime-node/**/*",
       "node_modules/paddleocr/**/*"
@@ -107,6 +108,10 @@
       "shortcutName": "aramgg_client"
     },
     "mac": {
+      "files": [
+        "!node_modules/koffi/**/*",
+        "!node_modules/@koromix/koffi-*/**/*"
+      ],
       "appId": "com.aramgg.client",
       "target": [
         {
@@ -133,8 +138,10 @@
     "electron-store": "^11.0.2",
     "electron-updater": "^6.8.9",
     "fs-extra": "^11.3.5",
+    "koffi": "3.5.1",
     "onnxruntime-node": "^1.26.0",
     "paddleocr": "^1.1.1",
+    "pinyin-match": "1.2.10",
     "sharp": "^0.34.5",
     "ws": "8.21.0"
   },

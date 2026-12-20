@@ -9,6 +9,7 @@ vi.mock('../../src/main/modules/champion-monitor-state.ts', () => ({ getChampion
 vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.show, hideCurrentChampionGuide: m.hide }))
 vi.mock('../../src/main/modules/window-manager.ts', () => ({ getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.clickThrough }) }))
 vi.mock('../../src/main/modules/mac-game-capture.ts', () => ({ getMacTabState: () => ({ ...m.native }), requestMacTabAccess: vi.fn() }))
+vi.mock('../../src/main/modules/windows-game-window.ts', () => ({ getWindowsTabState: () => ({ ...m.native }) }))
 vi.mock('../../src/main/modules/logger.ts', () => ({ default: { debug: vi.fn() } }))
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks(); m.enabled = true; m.phase = 'InProgress'; m.visible = false; m.clickThrough = true
@@ -17,6 +18,29 @@ beforeEach(() => {
   m.hide.mockImplementation(() => { m.visible = false })
 })
 describe('Tab hold without consuming game input', () => {
+  it('Windows 未开启速查、非游戏前台时均不读取 Tab，游戏前台只读取按住状态', async () => {
+    const { getWindowsTabState } = await vi.importActual<typeof import('../../src/main/modules/windows-game-window.ts')>('../../src/main/modules/windows-game-window.ts')
+    const target = { isFrontmost: vi.fn(() => false), tabDown: vi.fn(() => true) }
+    expect(getWindowsTabState(false, target)).toMatchObject({ held: false, listening: false })
+    expect(target.isFrontmost).not.toHaveBeenCalled()
+    expect(getWindowsTabState(true, target)).toMatchObject({ held: false, gameFrontmost: false })
+    expect(target.tabDown).not.toHaveBeenCalled()
+    target.isFrontmost.mockReturnValue(true)
+    expect(getWindowsTabState(true, target)).toEqual({ authorized: true, held: true, gameFrontmost: true, listening: true })
+    target.tabDown.mockReturnValue(false)
+    expect(getWindowsTabState(true, target)?.held).toBe(false)
+  })
+  it('松开 Tab 不关闭已打开的完整攻略', async () => {
+    const { tickTabGuide } = await import('../../src/main/modules/tab-champion-guide.ts')
+    m.visible = true
+    m.clickThrough = false
+    m.native.held = true
+    await tickTabGuide()
+    m.native.held = false
+    await tickTabGuide()
+    expect(m.show).not.toHaveBeenCalled()
+    expect(m.hide).not.toHaveBeenCalled()
+  })
   it('stays open while held and hides on release', async () => {
     const { tickTabGuide } = await import('../../src/main/modules/tab-champion-guide.ts')
     await tickTabGuide(); m.native.held = true; await tickTabGuide(); await tickTabGuide()

@@ -30,9 +30,9 @@ afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
 
 describe('main section navigation and connection status', () => {
   it.each([
-    ['zh-CN', '主页', '战绩', '英雄', '设置', '未连接', '选择英雄'],
-    ['en-US', 'Home', 'History', 'Champions', 'Settings', 'Disconnected', 'Champion select'],
-    ['zh-TW', '首頁', '戰績', '英雄', '設定', '未連線', '選擇英雄'],
+    ['zh-CN', '主页', '战绩', '英雄榜', '设置', '未连接', '选择英雄'],
+    ['en-US', 'Home', 'History', 'Rankings', 'Settings', 'Disconnected', 'Champion select'],
+    ['zh-TW', '首頁', '戰績', '英雄榜', '設定', '未連線', '選擇英雄'],
   ] as const)('keeps every section available offline and localizes real phases in %s', async (locale, home, history, champions, settings, disconnected, selecting) => {
     const view = render(locale)
     await flushPromises()
@@ -43,7 +43,10 @@ describe('main section navigation and connection status', () => {
     await flushPromises()
     expect(view.get('[role="status"]').text()).toContain(selecting)
     expect(view.text()).not.toContain('mainNavigation.')
-    let revision = 2
+    emit(state('liveOnly', 'InProgress', 3))
+    await flushPromises()
+    expect(view.get('[role="status"]').text()).toContain(messages[locale].mainNavigation.liveOnlyHint)
+    let revision = 3
     for (const phase of ['None', 'Lobby', 'Matchmaking', 'CheckedIntoGame', 'ReadyCheck', 'GameStart', 'InProgress', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame'] as const) {
       emit(state('connected', phase, ++revision))
       await flushPromises()

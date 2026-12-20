@@ -21,7 +21,9 @@ let requestSequence = 0
 let openSequence = 0
 let active = true
 
-const rows = computed(() => sortChampionRankings(filterChampionRankings(data.value?.champions || [], keyword.value), sortKey.value, direction.value))
+const rows = computed(() => sortChampionRankings(
+  filterChampionRankings(data.value?.champions || [], keyword.value, locale.value), sortKey.value, direction.value,
+))
 const uniqueEvidence = (key: 'source' | 'region' | 'statsDate') => {
   const values = [...new Set(data.value?.champions.map((row) => row[key] || t('championRankings.unknown')) || [])]
   return values.map((value) => key === 'source' && value === 'tencent' ? t('championRankings.tencent') : value).join(', ')

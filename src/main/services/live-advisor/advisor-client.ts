@@ -1,4 +1,4 @@
-import axios, { type AxiosProxyConfig } from 'axios'
+import axios, { type AxiosProxyConfig, type AxiosRequestConfig } from 'axios'
 import { resolveTrustedClientDataUrl } from '../../../shared/client-data-security.ts'
 import type { SupportedDataLocale } from '../../../shared/ipc-contract.ts'
 import type {
@@ -80,9 +80,9 @@ function parseConfiguredProxy(value: string): AxiosProxyConfig {
   }
 }
 
-async function postAdvisorRequest(
+async function sendAdvisorRequest(
   url: string,
-  body: string,
+  body: string | undefined,
   headers: Record<string, string>,
   signal: AbortSignal,
   options: { transport: AdvisorTransport; proxyUrl?: string; fetchOverride?: typeof globalThis.fetch },
@@ -95,26 +95,52 @@ async function postAdvisorRequest(
     fetchFn = net.fetch.bind(net)
   }
   if (fetchFn) {
-    const response = await fetchFn(url, { method: 'POST', headers, body, signal, redirect: 'error' })
-    const payload: unknown = await response.json().catch(() => null)
+    const method = body === undefined ? 'HEAD' : 'POST'
+    const response = await fetchFn(url, { method, headers, body, signal, redirect: 'error' })
+    const payload: unknown = method === 'HEAD' ? null : await response.json().catch(() => null)
     signal.throwIfAborted()
     return { status: response.status, headers: response.headers, payload }
   }
 
   // Axios honors environment proxy settings and uses a CONNECT tunnel for HTTPS.
   const proxy = transport === 'configured-proxy' && proxyUrl ? parseConfiguredProxy(proxyUrl) : undefined
-  const response = await axios.post<unknown>(url, body, {
+  const config: AxiosRequestConfig = {
     headers,
     signal,
     maxRedirects: 0,
     validateStatus: () => true,
     proxy: transport === 'direct' ? false : proxy,
-  })
+  }
+  const response = body === undefined
+    ? await axios.head(url, config)
+    : await axios.post<unknown>(url, body, config)
   const responseHeaders = new Headers()
   for (const [key, value] of Object.entries(response.headers)) {
     if (typeof value === 'string') responseHeaders.set(key, value)
   }
   return { status: response.status, headers: responseHeaders, payload: response.data }
+}
+
+// 业务接口 HEAD 只返回额度头，不消耗积分。缺失或异常数据不能解除暂停。
+export async function checkAdvisorCredits(params: {
+  apiOrigin: string
+  apiKey: string
+  locale: SupportedDataLocale
+  fetchImpl?: typeof globalThis.fetch
+}): Promise<boolean | null> {
+  const locale = mapClientLocaleToApiLocale(params.locale)
+  const url = resolveTrustedClientDataUrl(`/api/v1/${locale}/champions.json`, params.apiOrigin)
+  const proxyUrl = process.env.ARAMGG_LIVE_ADVISOR_PROXY_URL?.trim()
+  const transport = selectTransport(url, proxyUrl, Boolean(params.fetchImpl))
+  const { status, headers } = await sendAdvisorRequest(
+    url, undefined, { authorization: `Bearer ${params.apiKey}`, 'cache-control': 'no-cache' },
+    AbortSignal.timeout(8000), { transport, proxyUrl, fetchOverride: params.fetchImpl },
+  )
+  const { creditsCost, creditsRemaining, bonusCreditsRemaining } = extractAdvisorQuotaHeaders(headers)
+  if (status !== 200 || creditsCost !== 0 || creditsRemaining == null || bonusCreditsRemaining == null ||
+      !Number.isSafeInteger(creditsRemaining) || !Number.isSafeInteger(bonusCreditsRemaining) ||
+      creditsRemaining < 0 || bonusCreditsRemaining < 0) return null
+  return creditsRemaining + bonusCreditsRemaining >= 3
 }
 
 export async function requestLiveMatchAdvice(params: {
@@ -135,7 +161,7 @@ export async function requestLiveMatchAdvice(params: {
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const { status, headers, payload } = await postAdvisorRequest(
+    const { status, headers, payload } = await sendAdvisorRequest(
       endpointUrl,
       JSON.stringify(params.requestBody),
       {

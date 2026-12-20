@@ -153,7 +153,7 @@ export const messages = {
       enableTab: '启用 Tab 攻略',
       disableTab: '关闭 Tab 攻略',
       authorizeTab: '授权 Tab 攻略',
-      tabHint: '仅在游戏前台生效：按住 Tab 显示攻略，松开隐藏，与游戏计分板一起显示。',
+      tabHint: '启用后，在游戏中按住 Tab 查看攻略，松开隐藏。',
       tabPermission: '请在系统设置 → 隐私与安全性 → 输入监控中允许 ARAMGG，然后重启助手。仅处理游戏中的 Tab，不记录输入内容。',
       guideUnavailable: '当前英雄暂不可用，请进入选人或对局后重试。',
 
@@ -214,6 +214,8 @@ export const messages = {
       localLoadFailed: '读取本地战绩失败：{error}',
     },
     itemSets: {
+      alreadyApplied: '游戏中已有相同的推荐出装',
+      tooLarge: '游戏装备库过大，无法确认写入。可在「出装」中查看推荐。',
       title: '出装推荐',
       autoApplyTitle: '默认配置当前英雄装备',
       autoApplyDescription: '开启后，选到英雄并加载到出装数据时，自动把该英雄的 ARAMGG 出装写入游戏商店推荐。关闭后，不会自动写入，你可以在英雄详情里手动配置。',
@@ -413,7 +415,7 @@ export const messages = {
       enableTab: 'Enable Tab guide',
       disableTab: 'Disable Tab guide',
       authorizeTab: 'Authorize Tab guide',
-      tabHint: 'While League is in front, hold Tab to show the guide alongside the scoreboard. Release Tab to hide it.',
+      tabHint: 'When enabled, hold Tab in game to see the guide. Release to hide it.',
       tabPermission: 'Allow ARAMGG under System Settings → Privacy & Security → Input Monitoring, then restart. Only in-game Tab presses are handled; typed text is not recorded.',
       guideUnavailable: 'Current champion unavailable. Try again in champion select or in game.',
 
@@ -423,6 +425,8 @@ export const messages = {
       title: 'ARAM: MAYHEM MATCH HISTORY (BETA)', description: 'Query ARAM: Mayhem matches for the account currently signed in to League through its authorized read-only SGP API.', refresh: 'Refresh this page', currentPlayerFallback: 'Current signed-in account', currentPageMatches: '{count} on this page', hextechOnly: 'ARAM: Mayhem only', queriedAt: 'Queried {time}', querying: 'Querying ARAM: Mayhem match history...', augments: 'Match augments', items: 'Final items', noAugments: 'No augment data', noItems: 'No item data', noMatches: 'No ARAM: Mayhem matches are available on this page', previousPage: 'Previous', nextPage: 'Next', pageNumber: 'Page {page}', remake: 'REMAKE', apiUnavailable: 'Electron match-history API is unavailable', queryFailed: 'Failed to query match history: {error}', games: '{count} matches', players: '{count} players', hextechAramGames: 'ARAM: Mayhem {count}', pendingPlayers: '{count} matched players ready', platform: 'Platform {platform}', pendingUploads: '{count} matches queued to upload', currentPlayer: 'Current player: {name}', noCurrentPlayer: 'Waiting for automatic current-player collection', recentMatches: 'CURRENT PLAYER RECENT MATCHES', noRecentMatches: 'No local match history to display', hextechAramAugments: 'ARAM: MAYHEM · CHAMPION AUGMENTS', hextechAramAugmentsHint: 'Only KIWI / ARAM: Mayhem matches are included, grouped by champion + one augment.', hextechAramItems: 'ARAM: MAYHEM · CHAMPION FINAL ITEMS', hextechAramItemsHint: 'Only KIWI matches are included, grouped by champion + final inventory item; this is not purchase order.', noHextechAramAugmentStats: 'No ARAM: Mayhem augment samples collected yet', noHextechAramItemStats: 'No ARAM: Mayhem item samples collected yet', championFallback: 'Champion #{id}', augmentFallback: 'Augment #{id}', itemFallback: 'Item #{id}', winRate: 'Win {value}', samples: '{count} samples', victory: 'WIN', defeat: 'LOSS', placement: 'Place {placement}', updatedAt: 'Local update {time}', localLoadFailed: 'Failed to read local history: {error}',
     },
     itemSets: {
+      alreadyApplied: 'This build is already in the game.',
+      tooLarge: 'Item set library too large to confirm the save. See Builds for recommendations.',
       title: 'BUILD RECOMMENDATIONS', autoApplyTitle: 'Configure items for the current champion by default', autoApplyDescription: "When enabled, ARAMGG builds are written to the in-game shop recommendations after a champion and build data are loaded. When disabled, use the manual action in champion details.", configuring: 'Configuring', waitingForData: 'Waiting for build data', currentChampion: 'current champion build', multipleSets: '{count} builds', configure: 'Configure {target}', reconfigure: 'Reconfigure {target}', autoAppliedMultiple: 'Automatically added {count} recommended builds', appliedMultiple: 'Added {count} recommended builds', autoApplied: 'Automatically added the recommended build', applied: 'Added the recommended build', autoConfiguring: 'Configuring items automatically...', configuringNow: 'Configuring items...', configurationFailed: 'Item configuration failed', autoEnabledWaiting: 'Automatic configuration is enabled and will run when the current champion is detected',
     },
     bench: {
@@ -470,7 +474,7 @@ export const messages = {
       enableTab: '啟用 Tab 攻略',
       disableTab: '關閉 Tab 攻略',
       authorizeTab: '授權 Tab 攻略',
-      tabHint: '僅在遊戲前景生效：按住 Tab 顯示攻略，放開隱藏，與遊戲計分板一起顯示。',
+      tabHint: '啟用後，在遊戲內按住 Tab 查看攻略，放開隱藏。',
       tabPermission: '請在系統設定 → 隱私權與安全性 → 輸入監控中允許 ARAMGG，再重新啟動助手。僅處理遊戲中的 Tab，不記錄輸入內容。',
       guideUnavailable: '目前英雄暫不可用，請進入選角或對局後重試。',
 
@@ -480,6 +484,8 @@ export const messages = {
       title: '海克斯大亂鬥戰績 (beta)', description: '查詢目前登入帳號的海克斯大亂鬥戰績；資料來自遊戲客戶端授權的 SGP 唯讀介面。', refresh: '重新整理目前頁面', currentPlayerFallback: '目前登入帳號', currentPageMatches: '本頁 {count} 場', hextechOnly: '僅海克斯大亂鬥', queriedAt: '查詢於 {time}', querying: '正在查詢海克斯大亂鬥戰績...', augments: '本場增幅裝置', items: '終局裝備', noAugments: '無增幅裝置記錄', noItems: '無裝備記錄', noMatches: '此頁沒有可顯示的海克斯大亂鬥戰績', previousPage: '上一頁', nextPage: '下一頁', pageNumber: '第 {page} 頁', remake: '重開', apiUnavailable: 'Electron 戰績查詢介面無法使用', queryFailed: '查詢戰績失敗：{error}', games: '{count} 場', players: '{count} 名玩家', hextechAramGames: '海克斯大亂鬥 {count} 場', pendingPlayers: '{count} 名同場玩家待蒐集', platform: '區服 {platform}', pendingUploads: '{count} 場待上傳', currentPlayer: '目前玩家：{name}', noCurrentPlayer: '等待背景自動蒐集目前玩家戰績', recentMatches: '目前玩家最近戰績', noRecentMatches: '暫無可展示的本機戰績', hextechAramAugments: '海克斯大亂鬥 · 英雄增幅裝置', hextechAramAugmentsHint: '只統計 KIWI（海克斯大亂鬥）對局中的英雄 + 單個增幅裝置勝率。', hextechAramItems: '海克斯大亂鬥 · 英雄終局裝備', hextechAramItemsHint: '只統計 KIWI 對局；依英雄 + 終局裝備格統計，不代表購買順序。', noHextechAramAugmentStats: '尚未蒐集到海克斯大亂鬥增幅裝置樣本', noHextechAramItemStats: '尚未蒐集到海克斯大亂鬥裝備樣本', championFallback: '英雄 #{id}', augmentFallback: '增幅裝置 #{id}', itemFallback: '裝備 #{id}', winRate: '勝率 {value}', samples: '{count} 樣本', victory: '勝', defeat: '負', placement: '第 {placement} 名', updatedAt: '本機更新於 {time}', localLoadFailed: '讀取本機戰績失敗：{error}',
     },
     itemSets: {
+      alreadyApplied: '遊戲中已有相同的推薦出裝',
+      tooLarge: '遊戲裝備庫過大，無法確認寫入。可在「出裝」中查看推薦。',
       title: '出裝推薦', autoApplyTitle: '預設設定目前英雄裝備', autoApplyDescription: '開啟後，選到英雄並載入出裝資料時，自動將該英雄的 ARAMGG 出裝寫入遊戲商店推薦。關閉後不會自動寫入，可在英雄詳情中手動設定。', configuring: '設定中', waitingForData: '等待出裝資料', currentChampion: '目前英雄裝備', multipleSets: '{count} 套裝備', configure: '設定 {target}', reconfigure: '重新設定 {target}', autoAppliedMultiple: '已自動寫入 {count} 套遊戲推薦', appliedMultiple: '已寫入 {count} 套遊戲推薦', autoApplied: '已自動寫入遊戲推薦', applied: '已寫入遊戲推薦', autoConfiguring: '正在自動設定裝備...', configuringNow: '正在設定裝備...', configurationFailed: '裝備設定失敗', autoEnabledWaiting: '自動設定已開啟，偵測到目前英雄後會寫入遊戲推薦',
     },
     bench: {

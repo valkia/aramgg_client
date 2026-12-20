@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   store: new Map<string, unknown>(),
   write: vi.fn(),
   phase: vi.fn(),
+  live: vi.fn(),
   snapshot: vi.fn(),
   subscribe: vi.fn(),
   createMain: vi.fn(),
@@ -54,6 +55,8 @@ vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({ getLCUServiceInst
   getAuthToken: async () => mocks.active ? { url: 'https://127.0.0.1:2999' } : null,
   getUrl: () => 'https://127.0.0.1:2999', isActive: () => mocks.active,
   getGameflowPhase: mocks.phase, getChampSelectSnapshot: mocks.snapshot,
+  getLiveClientAllGameData: mocks.live,
+  getReadOnlyJsonEndpoint: async () => null,
   subscribeGameflowPhase: mocks.subscribe,
 }) }))
 vi.mock('../../src/main/services/match-history/background-sync.ts', () => ({
@@ -84,6 +87,7 @@ vi.mock('../../src/main/modules/performance-monitor.ts', () => ({ startPerforman
 vi.mock('../../src/main/modules/tray.ts', () => ({ createAppTray: vi.fn() }))
 vi.mock('../../src/main/modules/user-preferences.ts', () => ({
   shouldShowChampionDetails: () => true,
+  shouldHideChampionInsightOnGameStart: () => true,
   shouldShowAugmentTopOverlay: () => true,
   shouldShowAugmentSidePanel: () => true,
 }))
@@ -97,6 +101,7 @@ beforeEach(() => {
   mocks.store.set('itemSets.autoApplyAram', false)
   mocks.write.mockImplementation((key, value) => mocks.store.set(key, value))
   mocks.phase.mockResolvedValue('None')
+  mocks.live.mockResolvedValue(null)
   mocks.snapshot.mockResolvedValue({ gameflowPhase: 'ChampSelect', selfChampionId: 22, benchChampions: [], status: 'ready' })
   mocks.subscribe.mockResolvedValue({ isConnected: () => false, close: vi.fn() })
   mocks.createMain.mockResolvedValue({})
@@ -118,6 +123,57 @@ async function start() {
 }
 
 describe('main-process monitoring ownership', () => {
+  const matchSample = { status: 200, data: {
+    activePlayer: { riotId: 'Local#TEST' }, gameData: { gameMode: 'KIWI', gameTime: 75 },
+    allPlayers: [{ riotId: 'Other#TEST', championId: 62 }, { riotId: 'Local#TEST', championId: 67 }],
+  } }
+  it('先开游戏再启动助手，大厅不可用仍识别本人，重连后不重复开始对局', async () => {
+    mocks.active = false
+    mocks.phase.mockResolvedValue(null)
+    mocks.live.mockResolvedValue(matchSample)
+    const { init } = await import('../../src/main/modules/app-config.ts')
+    const { getLcuConnectionState } = await import('../../src/main/modules/lcu-connection-state.ts')
+    const { getChampionMonitorState } = await import('../../src/main/modules/champion-monitor-state.ts')
+    await init()
+    await vi.advanceTimersByTimeAsync(2200)
+    expect(getLcuConnectionState()).toMatchObject({ connection: 'liveOnly', phase: 'InProgress' })
+    expect(getChampionMonitorState()).toMatchObject({ phase: 'InProgress', selectedChampionId: 67 })
+    expect(mocks.snapshot).not.toHaveBeenCalled()
+    mocks.active = true
+    mocks.phase.mockResolvedValue('InProgress')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(getLcuConnectionState()).toMatchObject({ connection: 'connected', phase: 'InProgress' })
+    expect(mocks.diagnosticPhase).toHaveBeenCalledWith('InProgress', 'live-client')
+    expect(mocks.applyPopupPreferences.mock.calls.filter(([phase]) => phase === 'InProgress')).toHaveLength(1)
+  })
+  it('只读对局短暂丢帧不闪退，持续失联清除英雄，不拾取上一局', async () => {
+    mocks.live.mockResolvedValue(matchSample)
+    await start()
+    const { getChampionMonitorState } = await import('../../src/main/modules/champion-monitor-state.ts')
+    mocks.live.mockResolvedValue(null)
+    await vi.advanceTimersByTimeAsync(5500)
+    expect(getChampionMonitorState().selectedChampionId).toBe(67)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(getChampionMonitorState()).toMatchObject({ phase: 'None', selectedChampionId: null })
+  })
+  it('初始请求异常仍会轮询，迟到的局内响应不覆盖新的大厅阶段', async () => {
+    mocks.phase.mockRejectedValueOnce(new Error('transient'))
+    await start()
+    let resolve!: (value: unknown) => void
+    mocks.live.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    await vi.advanceTimersByTimeAsync(5000)
+    await mocks.subscribe.mock.calls[0][0]('Lobby')
+    resolve(matchSample)
+    await vi.advanceTimersByTimeAsync(0)
+    const { getChampionMonitorState } = await import('../../src/main/modules/champion-monitor-state.ts')
+    expect(getChampionMonitorState()).toMatchObject({ phase: 'Lobby', selectedChampionId: null })
+  })
+  it('无法对应本机玩家时保持大厅状态', async () => {
+    mocks.live.mockResolvedValue({ ...matchSample, data: { ...matchSample.data, activePlayer: { riotId: 'unknown' } } })
+    await start()
+    const { getChampionMonitorState } = await import('../../src/main/modules/champion-monitor-state.ts')
+    expect(getChampionMonitorState()).toMatchObject({ phase: 'None', selectedChampionId: null })
+  })
   it('keeps unified capture disabled during release smoke initialization', async () => {
     const { init } = await import('../../src/main/modules/app-config.ts')
     await init({ startBackgroundServices: false })

@@ -35,6 +35,7 @@ import {
 import { QUICK_GUIDE_HEADER_HEIGHT, type GameflowPhase } from '../../shared/ipc-contract.ts'
 import { MAX_MATCH_DETAIL_WINDOWS, type OwnedMatchDetailSnapshot } from '../services/match-history/match-detail-snapshots.ts'
 import { getMacCaptureDiagnostics } from './mac-game-capture.ts'
+import { isWindowsGameFrontmost } from './windows-game-window.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -58,6 +59,7 @@ let popupGameflowPhase: GameflowPhase | null = null
 let popupOpenedManually = false
 // 局内速查正文点击穿透，只有标题栏接收鼠标。
 let popupClickThrough = false
+let automaticAdvice = false
 let popupRequestedVisible = false
 let quickGuidePointerTimer: ReturnType<typeof setInterval> | null = null
 let quickGuideIgnoresMouse = true
@@ -79,7 +81,7 @@ const QUICK_GUIDE_POSITION_KEY = 'windows.quickGuidePosition'
 const FLOATING_WINDOW_SIZE = { width: 760, height: 170 }
 const AUGMENT_SIDE_PANEL_WINDOW_SIZE = { width: 360, height: 640 }
 const OVERLAY_ALWAYS_ON_TOP_LEVEL = ['win32', 'darwin'].includes(process.platform) ? 'screen-saver' : 'floating'
-const macOverlayOrderRefreshedAt = new WeakMap<BrowserWindow, number>()
+const overlayOrderRefreshedAt = new WeakMap<BrowserWindow, number>()
 const requestedOverlayVisibility = new WeakSet<BrowserWindow>()
 
 function trackOverlayVisibility(window: BrowserWindow): void {
@@ -228,6 +230,12 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
         if (phase === 'GameStart' || phase === 'InProgress') popupOpenedManually = false
     }
     popupGameflowPhase = phase
+    if (previousPhase !== phase) {
+        // 仅在对局内保活三个悬浮窗，主窗口最小化不影响局内绘制。
+        for (const overlay of [popupWindow, floatingWindow, augmentSidePanelWindow]) {
+            if (overlay && !overlay.isDestroyed()) overlay.webContents.setBackgroundThrottling(phase !== 'InProgress')
+        }
+    }
     if (!popupWindow || popupWindow.isDestroyed()) {
         return
     }
@@ -275,7 +283,7 @@ function updateQuickGuidePointer(window: BrowserWindow): void {
 
 export function setQuickGuideDragging(active: boolean): void {
     const window = popupWindow
-    if (!popupClickThrough || !window || window.isDestroyed() || !window.isVisible()) return
+    if (automaticAdvice || !popupClickThrough || !window || window.isDestroyed() || !window.isVisible()) return
     if (!active && quickGuideDrag) {
         const [x, y] = window.getPosition()
         quickGuideDrag = null
@@ -297,7 +305,7 @@ function stopQuickGuidePointer(): void {
 }
 
 function startQuickGuidePointer(window: BrowserWindow): void {
-    if (!popupClickThrough || quickGuidePointerTimer || !window.isVisible()) return
+    if (automaticAdvice || !popupClickThrough || quickGuidePointerTimer || !window.isVisible()) return
     quickGuidePointerTimer = setInterval(() => updateQuickGuidePointer(window), 33)
     quickGuidePointerTimer.unref()
 }
@@ -316,8 +324,10 @@ function setPopupClickThrough(clickThrough: boolean): void {
 /**
  * 当前英雄攻略/局内速查的展示方式：explicit 复用手动打开语义，clickThrough 用于非交互速查。
  */
-export function setPopupPresentation(explicit: boolean, clickThrough = false): void {
+export function setPopupPresentation(explicit: boolean, clickThrough = false, automatic = false): void {
     const layoutChanged = popupClickThrough !== clickThrough
+    automaticAdvice = automatic
+    if (automatic) stopQuickGuidePointer()
     popupOpenedManually = explicit
     setPopupClickThrough(clickThrough)
     if (layoutChanged && !clickThrough && !explicit && popupWindow?.isVisible()) popupWindow.hide()
@@ -395,20 +405,20 @@ export function raiseOverlayWindow(
     }
 }
 
-export function refreshVisibleMacAugmentOverlayOrder(now = Date.now()): void {
-    if (process.platform !== 'darwin') return
+export function refreshVisibleAugmentOverlayOrder(now = Date.now()): void {
+    if (process.platform !== 'darwin' && !isWindowsGameFrontmost()) return
     for (const [window, enabled, name] of [
         [floatingWindow, shouldShowAugmentTopOverlay(), 'floating'],
         [augmentSidePanelWindow, shouldShowAugmentSidePanel(), 'augment-side-panel'],
     ] as const) {
         if (!enabled || !window || window.isDestroyed() || !requestedOverlayVisibility.has(window)) continue
-        const lastRefresh = macOverlayOrderRefreshedAt.get(window)
+        const lastRefresh = overlayOrderRefreshedAt.get(window)
         if (lastRefresh !== undefined && now - lastRefresh < 1500) continue
-        // An occluded Mac window's isVisible() does not represent our requested state.
+        // 窗口在游戏后方时，isVisible 也可能返回 true。仅恢复显式请求显示的面板。
         setOverlayAlwaysOnTop(window, true, name)
-        window.showInactive()
+        if (process.platform === 'darwin' || !window.isVisible()) window.showInactive()
         window.moveTop()
-        macOverlayOrderRefreshedAt.set(window, now)
+        overlayOrderRefreshedAt.set(window, now)
     }
 }
 

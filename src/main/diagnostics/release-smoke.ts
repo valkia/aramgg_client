@@ -76,6 +76,11 @@ export function createReleaseSmoke() {
                         const main = windows.find((window) => !window.isDestroyed() &&
                             new URL(window.webContents.getURL()).hash === '#/display')
                         if (!main) throw new Error('Main window missing')
+                        if (process.platform === 'win32') {
+                            // 空闲时只检查安装包中的原生模块及 IPC，不读取键盘状态。
+                            const status = await main.webContents.executeJavaScript('window.electronAPI.windows.getTabGuideStatus()')
+                            if (!status?.supported) throw new Error('Windows Tab guide backend missing')
+                        }
                         const preview = {
                             championId: 1, championName: 'Smoke champion', dataSource: 'test',
                             augments: [1, 2, 3].map((id) => ({

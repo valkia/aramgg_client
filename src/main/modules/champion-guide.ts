@@ -2,6 +2,9 @@ import type { OperationResult } from '../../shared/ipc-contract.ts'
 import { getChampionMonitorState } from './champion-monitor-state.ts'
 import { applyPopupWindowLayout, ensurePopupWindow, getPopupPresentation, getPopupWindow, setPopupPresentation } from './window-manager.ts'
 import { shouldHideChampionInsightOnGameStart, shouldShowChampionDetails } from './user-preferences.ts'
+import { getMacTabState } from './mac-game-capture.ts'
+import { isWindowsGameFrontmost } from './windows-game-window.ts'
+import store from './app-store.ts'
 
 let requestGeneration = 0
 const QUICK_GUIDE_DURATION_MS = 8_000
@@ -23,35 +26,50 @@ function scheduleQuickGuideHide() {
 }
 
 export async function showCurrentChampionGuide(
-    source: 'manual' | 'quick' | 'tab' | 'preference' | 'quick-preview' = 'manual',
+    source: 'manual' | 'quick' | 'tab' | 'preference' | 'quick-preview' | 'advisor' = 'manual',
     stillWanted: () => boolean = () => true,
+    advisedChampionId?: number,
 ): Promise<OperationResult> {
-    const request = ++requestGeneration
     const state = getChampionMonitorState()
     const inGame = state.phase === 'GameStart' || state.phase === 'InProgress'
     const preview = source === 'quick-preview'
-    const quick = source === 'quick' || preview
+    const automatic = source === 'advisor'
+    const quick = source === 'quick' || preview || automatic
     const passive = source === 'tab' || quick
-    const championId = preview ? QUICK_GUIDE_SAMPLE_CHAMPION_ID : state.selectedChampionId
+    const championId = preview ? QUICK_GUIDE_SAMPLE_CHAMPION_ID : state.selectedChampionId ?? advisedChampionId
+    if (preview && (inGame || state.phase === 'ChampSelect')) return { success: false, error: 'match-active' }
     if (!championId || (!preview && !inGame && (passive || state.phase !== 'ChampSelect'))) {
         return { success: false, error: 'no-current-champion' }
     }
-    const allowed = () => source !== 'preference' || (shouldShowChampionDetails() &&
-        !(inGame && shouldHideChampionInsightOnGameStart()))
+    const allowed = () => {
+        if (automatic) {
+            if (state.phase !== 'InProgress' || advisedChampionId !== championId ||
+                !shouldShowChampionDetails() || store.get('liveAdvisor.showQuickAdvice') === false ||
+                getPopupPresentation().visible) return false
+            return process.platform === 'darwin'
+                ? getMacTabState(store.get('championInsight.tabGuide') === true)?.gameFrontmost === true
+                : isWindowsGameFrontmost()
+        }
+        return source !== 'preference' || (shouldShowChampionDetails() &&
+            !(inGame && shouldHideChampionInsightOnGameStart()))
+    }
     if (!allowed()) return { success: false, error: 'hidden-by-preference' }
+    // 自动建议只能让位给用户主动打开的窗口。
+    const request = automatic ? requestGeneration : ++requestGeneration
     const window = await ensurePopupWindow()
     const latest = getChampionMonitorState()
     if (request !== requestGeneration || !stillWanted() || !allowed() || window.isDestroyed() || latest.revision !== state.revision) {
         return { success: false, error: 'state-changed' }
     }
     cancelQuickGuideTimer()
-    setPopupPresentation(source !== 'preference', passive)
+    if (automatic) setPopupPresentation(true, true, true)
+    else setPopupPresentation(source !== 'preference', passive)
     applyPopupWindowLayout()
     window.webContents.send('for-popup', {
         championId,
         augments: [], benchRecommendation: null, champSelect: false,
         presentation: source === 'tab' ? 'tab-guide' : passive ? 'quick-guide' : inGame ? 'in-game' : 'full',
-        dataSource: preview ? 'quick-guide-test' : 'current-champion', timestamp: Date.now(),
+        dataSource: preview ? 'quick-guide-test' : automatic ? 'live-advice' : 'current-champion', timestamp: Date.now(),
     })
     window.showInactive()
     window.moveTop()

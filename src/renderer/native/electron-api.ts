@@ -131,6 +131,7 @@ export const electronAPI: ElectronAPI = {
     clearApiKey: () => requireElectronAPI().liveAdvisor.clearApiKey(),
     getMatchSnapshot: (options) => requireElectronAPI().liveAdvisor.getMatchSnapshot(options),
     getSession: () => requireElectronAPI().liveAdvisor.getSession(),
+    refreshQuota: () => requireElectronAPI().liveAdvisor.refreshQuota(),
     getRecap: () => requireElectronAPI().liveAdvisor.getRecap(),
     deleteRecap: (endedAt) => requireElectronAPI().liveAdvisor.deleteRecap(endedAt),
     analyze: (options) => requireElectronAPI().liveAdvisor.analyze(options),

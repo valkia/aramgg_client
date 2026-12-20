@@ -13,7 +13,7 @@ import store from '../../modules/app-store.ts'
 import { getChampionMonitorState } from '../../modules/champion-monitor-state.ts'
 import logger from '../../modules/logger.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
-import { mapClientLocaleToApiLocale, requestLiveMatchAdvice } from './advisor-client.ts'
+import { checkAdvisorCredits, mapClientLocaleToApiLocale, requestLiveMatchAdvice } from './advisor-client.ts'
 import { LiveAdvisorApiKeyStore, type SafeStorageAdapter } from './api-key-store.ts'
 import { summarizeAnalyzeResultForLog, summarizeRequestForLog, summarizeSnapshotForLog } from './diagnostics.ts'
 import {
@@ -103,6 +103,12 @@ export function clearLiveAdvisorApiKey(): LiveAdvisorKeyStatusResult {
 }
 
 export const hasLiveAdvisorApiKey = (): boolean => Boolean(keyStore.readPlainKey())
+
+export async function checkLiveAdvisorCredits() {
+  const apiKey = keyStore.readPlainKey()
+  if (!apiKey) return null
+  return checkAdvisorCredits({ apiOrigin: ADVISOR_API_ORIGIN, apiKey, locale: getDataLocale() })
+}
 
 export async function collectLiveAdvisorSnapshot(options?: {
   fallbackChampionId?: number | null

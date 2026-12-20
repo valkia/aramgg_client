@@ -5,9 +5,9 @@
       class="augment-overlay"
       :class="{ 'side-panel-mode': isSidePanel, 'in-game-guide-mode': inGameGuide, 'passive-guide-mode': isPassiveGuide }"
     >
-      <QuickGuideHeader v-if="isPassiveGuide" :champion-id="Number(championId) || null" :champion-name="championName"
+      <QuickGuideHeader v-if="isPassiveGuide && !automaticAdvice" :champion-id="Number(championId) || null" :champion-name="championName"
         @close="closeOverlay('quick-guide')" />
-      <header v-else class="insight-titlebar">
+      <header v-else-if="!isPassiveGuide" class="insight-titlebar">
         <h1>{{ isSidePanel ? t('augment.recommendation') : t('augment.championDetails') }}</h1>
         <div class="window-controls">
           <button v-if="isSidePanel" class="window-control" type="button" :aria-label="t('common.minimize')" @click="closeOverlay('manual')">
@@ -22,7 +22,7 @@
       <div v-if="isPassiveGuide" class="flex min-h-0 flex-col gap-1.5 pt-1.5">
         <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview"
           :champion-id="Number(championId) || null" :local-augments="displayAugments" />
-        <InGameGuide v-if="championId" compact
+        <InGameGuide v-if="championId && !automaticAdvice" compact
           :champion-id="Number(championId)" :champion-name="championName"
           :route="buildRoutes[0]" :loading="loading || championDataLoading"
           :item-name="getItemName" :item-icon="getItemIconUrl" />
@@ -44,9 +44,10 @@
           <button
             v-for="tab in inGameTabs" :key="tab.key" type="button" class="tab-btn"
             :class="{ active: inGameTab === tab.key }" :aria-pressed="inGameTab === tab.key"
-            @click="inGameTab = tab.key"
+            @click="inGameTab = tab.key; if (tab.key === 'advisor') adviceReady = false"
           >
             <span class="tab-text">{{ tab.label }}</span>
+            <span v-if="tab.key === 'advisor' && adviceReady" class="ml-1 text-[10px] text-emerald-300">{{ t('liveAdvisor.ready') }}</span>
           </button>
         </div>
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -575,6 +576,8 @@ const DEFAULT_ACTIVE_TAB = 'augments'
 const visible = ref(false)
 const presentation = ref('full')
 const isQuickGuidePreview = ref(false)
+const automaticAdvice = ref(false)
+const adviceReady = ref(false)
 const inGameGuide = computed(() => presentation.value !== 'full')
 const isTabGuide = computed(() => presentation.value === 'tab-guide')
 const isPassiveGuide = computed(() => isTabGuide.value || presentation.value === 'quick-guide')
@@ -773,6 +776,7 @@ const showItemSetToast = (type, message) => {
 }
 
 const formatItemSetSuccessMessage = (automatic, result = {}) => {
+  if (result?.lcuMethod === 'existing') return t('itemSets.alreadyApplied')
   const count = Number(result?.writtenItemSetCount)
   if (Number.isFinite(count) && count > 0) {
     return automatic
@@ -796,7 +800,7 @@ const configureCurrentChampionItems = async (automatic = false) => {
       championId: championId.value,
     })
     if (!result?.success) {
-      throw new Error(result?.error || t('itemSets.configurationFailed'))
+      throw new Error(result?.lcuStatus === 413 ? t('itemSets.tooLarge') : result?.error || t('itemSets.configurationFailed'))
     }
 
     showItemSetToast('success', formatItemSetSuccessMessage(automatic, result))
@@ -1047,6 +1051,7 @@ const showOverlay = async (data) => {
   }
   presentation.value = nextPresentation
   isQuickGuidePreview.value = data?.dataSource === 'quick-guide-test'
+  automaticAdvice.value = data?.dataSource === 'live-advice'
   if (data && !data.pending && !data.error) {
     lastOverlayPayload = data
   }
@@ -1420,6 +1425,11 @@ onMounted(() => {
     logOverlayInfo('game-started received; champion insight visibility handled by main process')
   }))
 
+  if (!isSidePanel.value) unsubscribeEvents.push(electronAPI.events.on('live-advisor-session-changed', state => {
+    adviceReady.value = Boolean(state.result?.success && state.snapshot?.source === 'live-client' &&
+      state.snapshot.summary.myChampionId === Number(championId.value) && inGameTab.value !== 'advisor')
+  }))
+
   unsubscribeEvents.push(electronAPI.events.on('game-in-progress', () => {
     if (isSidePanel.value) {
       console.log('🎮 游戏进行中，隐藏海克斯右侧面板')
@@ -1445,7 +1455,7 @@ onMounted(() => {
       return
     }
 
-    showItemSetToast('error', data?.error || t('itemSets.configurationFailed'))
+    showItemSetToast('error', data?.lcuStatus === 413 ? t('itemSets.tooLarge') : data?.error || t('itemSets.configurationFailed'))
   }))
 })
 

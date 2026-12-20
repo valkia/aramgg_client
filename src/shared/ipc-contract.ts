@@ -19,6 +19,7 @@ export type AppStoreKey =
   | 'championInsight.hideOnGameStart'
   | 'championInsight.alwaysOnTop'
   | 'championInsight.tabGuide'
+  | 'liveAdvisor.showQuickAdvice'
   | 'augments.showTopOverlay'
   | 'augments.showSidePanel'
   | 'postGameShare.autoShow'
@@ -446,7 +447,7 @@ export interface GamePhaseChangedPayload {
 }
 
 export interface LcuConnectionState {
-  connection: 'checking' | 'connected' | 'disconnected' | 'unavailable'
+  connection: 'checking' | 'connected' | 'disconnected' | 'unavailable' | 'liveOnly'
   phase: GameflowPhase | null
   revision: number
 }
@@ -612,6 +613,7 @@ export interface ElectronAPI {
     clearApiKey(): Promise<LiveAdvisorKeyStatusResult>
     getMatchSnapshot(options?: { fallbackChampionId?: number | null }): Promise<LiveAdvisorSnapshotResult>
     getSession(): Promise<LiveAdvisorSessionUpdate>
+    refreshQuota(): Promise<OperationResult>
     getRecap(): Promise<LiveAdvisorRecap | null>
     deleteRecap(endedAt: number): Promise<OperationResult>
     analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>

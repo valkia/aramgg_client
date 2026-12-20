@@ -31,6 +31,7 @@
       </button>
     </section>
 
+    <LiveAdvisorQuotaNotice v-if="quotaPaused && keyStatus.configured" :api-origin="keyStatus.apiOrigin" />
     <LiveAdvisorControls
       :snapshot="snapshot"
       :trigger="trigger"
@@ -88,6 +89,7 @@ import { buildSafeDiagnosticReport } from './live-advisor/diagnostic-copy.ts'
 import LiveAdvisorControls from './live-advisor/LiveAdvisorControls.vue'
 import LiveAdvisorLocalCandidates from './live-advisor/LiveAdvisorLocalCandidates.vue'
 import LiveAdvisorQuickCard from './live-advisor/LiveAdvisorQuickCard.vue'
+import LiveAdvisorQuotaNotice from './live-advisor/LiveAdvisorQuotaNotice.vue'
 import LiveAdvisorResult from './live-advisor/LiveAdvisorResult.vue'
 import {
   buildCompactAugments,
@@ -113,6 +115,7 @@ const trigger = ref<LiveAdvisorTrigger | null>(null)
 const advice = ref<LiveAdvisorResponse | null>(null)
 const adviceSnapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
 const quota = ref<LiveAdvisorQuotaInfo | null>(null)
+const quotaPaused = ref(false)
 const lastResult = ref<LiveAdvisorAnalyzeResult | null>(null)
 const selectedPreset = ref<LiveAdvisorSamplePreset>('high-heal')
 const copiedDiagnostics = ref(false)
@@ -143,6 +146,7 @@ const compactStatus = computed(() => {
   if (props.preview) return t('liveAdvisor.quick.preview')
   if (analyzing.value) return t('liveAdvisor.analyzing')
   if (!keyStatus.value.configured) return t('liveAdvisor.quick.noKey')
+  if (quotaPaused.value) return t('liveAdvisor.quotaShort')
   if (errorMessage.value) return t('liveAdvisor.quick.unavailable')
   const seconds = adviceSnapshot.value?.summary.gameTimeSeconds
   if (seconds != null) return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -201,6 +205,10 @@ function applyResult(result: LiveAdvisorAnalyzeResult) {
     advice.value = result.data
     adviceSnapshot.value = result.snapshot ?? null
     errorMessage.value = ''
+  } else if (result.errorCode === 'quota_exceeded') {
+    advice.value = null
+    adviceSnapshot.value = null
+    errorMessage.value = ''
   } else {
     errorMessage.value = formatError(result.errorCode, result.quota?.retryAfterSeconds, result.error)
   }
@@ -209,6 +217,11 @@ function applyResult(result: LiveAdvisorAnalyzeResult) {
 function applySession(state: LiveAdvisorSessionUpdate) {
   if (state.revision <= sessionRevision) return
   sessionRevision = state.revision
+  quotaPaused.value = Boolean(state.quotaResetAt)
+  if (quotaPaused.value) {
+    advice.value = null
+    adviceSnapshot.value = null
+  }
   if (state.snapshot && props.championId && state.snapshot.summary.myChampionId !== props.championId) return
   if (!state.snapshot && snapshot.value?.source === 'live-client') {
     snapshot.value = null; advice.value = null; adviceSnapshot.value = null; lastResult.value = null; errorMessage.value = ''

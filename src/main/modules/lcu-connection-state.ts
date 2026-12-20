@@ -16,7 +16,7 @@ export function setLcuConnectionState(
   connection: LcuConnectionState['connection'],
   phase: unknown = null,
 ): LcuConnectionState {
-  const nextPhase = connection === 'connected' && knownPhases.has(phase as GameflowPhase)
+  const nextPhase = (connection === 'connected' || (connection === 'liveOnly' && phase === 'InProgress')) && knownPhases.has(phase as GameflowPhase)
     ? phase as GameflowPhase
     : null
   if (state.connection !== connection || state.phase !== nextPhase) {

@@ -13,6 +13,14 @@ describe('champion ranking index', () => {
     const result = mapChampionRankings(payload, { locale, dataVersion: '16.15.2' })
     expect(result).toMatchObject({ locale, dataVersion: '16.15.2', gamePatch: '16.15', generatedAt: '2026-07-31T04:59:23.717Z' })
     expect(result.champions).toHaveLength(payload.total)
+    const searchIds = (term: string) => filterChampionRankings(result.champions, term, locale).map(row => row.championId)
+    expect(searchIds('ＶＮ')).toEqual([67])
+    expect(searchIds('猴子')).toEqual([62])
+    if (locale === 'zh-CN') {
+      expect(searchIds('swk')).toEqual([62])
+      expect(searchIds('houzi')).toEqual([62])
+      expect(searchIds('hz').sort((a, b) => a - b)).toEqual([59, 62])
+    }
     expect(result.champions[0]).toEqual({
       championId: 67, name: payload.data[0].name, alias: 'Vayne', title: payload.data[0].title,
       iconUrl: 'https://cdn.dtodo.cn/hextech/champion-icons/67.png', tier: 1, winRate: 0.5732,
@@ -45,6 +53,34 @@ describe('champion ranking index', () => {
     expect(() => mapChampionRankings({ data: {} }, context)).toThrow(/invalid/)
     expect(mapChampionRankings({ data: [] }, context).champions).toEqual([])
     expect(mapped([make(0), make(-1), make(1.5), make(1), make(1), { championId: '2' }]).map((row) => row.championId)).toEqual([1, 2])
+  })
+
+  it('使用主站昵称词库，支持全角、大小写、繁体和多词组合', () => {
+    const heroes = mapped([{ id: 67, name: '薇恩', alias: 'Vayne' }, { id: 62, name: '孙悟空', alias: 'MonkeyKing' }, make(75)])
+    const ids = (search: string) => filterChampionRankings(heroes, search).map(row => row.championId)
+    expect(ids(' ＶＮ  薇恩 ')).toEqual([67])
+    expect(ids('vN')).toEqual([67])
+    expect(ids('猴子')).toEqual([62])
+    expect(ids('Wukong')).toEqual([62])
+    expect(ids('狗頭')).toEqual([75])
+    expect(ids('vn 猴子')).toEqual([])
+  })
+
+  it('中文与主站一样按输入长度匹配昵称或英雄全拼，其他语言仅按文字匹配', () => {
+    const heroes = mapped([
+      { id: 67, name: '薇恩', title: '暗夜猎手', alias: 'Vayne' },
+      { id: 62, name: '孙悟空', title: '齐天大圣', alias: 'MonkeyKing' },
+      { id: 81, name: '伊泽瑞尔', title: '探险家', alias: 'Ezreal' },
+    ])
+    const ids = (search: string, locale = 'zh-CN') =>
+      filterChampionRankings(heroes, search, locale).map(row => row.championId)
+    for (const term of ['hz', 'houzi', 'SWK', 'qtds', '６２', 'MonkeyKing hz']) expect(ids(term)).toEqual([62])
+    expect(ids('weien')).toEqual([67])
+    expect(ids('weien', 'zh-TW')).toEqual([67])
+    expect(ids('sw')).toEqual([])
+    expect(ids('swk', 'en-US')).toEqual([])
+    expect(ids('vn', 'en-US')).toEqual([67])
+    expect(ids('ez哥')).toEqual([81])
   })
 
   it('filters names, aliases and titles locally with case, width, whitespace and combined terms', () => {

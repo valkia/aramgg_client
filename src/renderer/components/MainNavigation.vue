@@ -41,7 +41,9 @@ const sections = [
   { id: 'champions', icon: Trophy },
   { id: 'settings', icon: Settings },
 ]
-const connectionHint = computed(() => t(`mainNavigation.${state.value.connection === 'disconnected'
+const connectionHint = computed(() => state.value.connection === 'liveOnly'
+  ? t('mainNavigation.liveOnlyHint')
+  : t(`mainNavigation.${state.value.connection === 'disconnected'
   ? 'offline' : state.value.connection === 'checking' ? 'checkingHint' : 'unavailableHint'}`))
 
 function navigate(event: KeyboardEvent, index: number) {
@@ -70,6 +72,7 @@ function navigate(event: KeyboardEvent, index: number) {
 .connection-heading strong { color: var(--lol-ivory); font-weight: 600; }
 .connection-phase { margin-left: auto; border-radius: 999px; border: 1px solid rgba(200, 169, 106, 0.28); background: rgba(200, 169, 106, 0.1); padding: 1px 8px; font-size: 10px; font-weight: 600; color: var(--lol-gold-2); }
 .connection-dot { width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: var(--lol-muted); }
+[data-connection='liveOnly'] .connection-dot { background: var(--lol-gold-2); }
 [data-connection='connected'] .connection-dot { background: var(--lol-success); box-shadow: 0 0 6px rgba(84, 216, 132, 0.65); }
 .connection-status p { margin: 2px 0 0 12px; font-size: 10px; color: var(--lol-faint); }
 </style>

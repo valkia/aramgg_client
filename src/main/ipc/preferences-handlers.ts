@@ -22,6 +22,7 @@ const RENDERER_STORE_KEYS = new Set<AppStoreKey>([
   'championInsight.showDetails',
   'championInsight.hideOnGameStart',
   'championInsight.alwaysOnTop',
+  'liveAdvisor.showQuickAdvice',
   'augments.showTopOverlay',
   'augments.showSidePanel',
   'postGameShare.autoShow',
@@ -63,6 +64,7 @@ export function registerPreferencesIpcHandlers(): void {
 
   ipcMain.handle('store-set', async (_event, key: unknown, value: unknown) => {
     assertRendererStoreKey(key)
+    if (key === 'liveAdvisor.showQuickAdvice' && typeof value !== 'boolean') throw new Error('Expected boolean')
     const previous = store.get(key)
     store.set(key, value)
     if (key.startsWith('championInsight.')) {

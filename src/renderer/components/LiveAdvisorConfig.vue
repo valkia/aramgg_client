@@ -14,7 +14,28 @@
     </div>
 
     <div class="card-content flex flex-col gap-2">
-      <p v-if="!status.configured" class="m-0 text-[11px] leading-relaxed text-[var(--lol-muted)]">{{ t('liveAdvisor.subtitle') }}</p>
+      <p class="m-0 text-xs leading-relaxed text-[var(--lol-text)]">
+        {{ status.configured ? t('liveAdvisor.whenShown') : t('liveAdvisor.subtitle') }}
+      </p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-if="!status.configured"
+          class="inline-flex h-7 items-center gap-1 rounded border border-[#c29c6d]/50 bg-[#c29c6d]/20 px-2.5 text-[11px] font-semibold text-[var(--lol-gold-2)] hover:border-[var(--lol-gold-2)]"
+          type="button"
+          @click="openDeveloperPortal"
+        >
+          <ExternalLink class="h-3 w-3" />
+          {{ t('liveAdvisor.openPortal') }}
+        </button>
+        <button type="button" class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] px-2 text-[11px] text-[var(--lol-text)] hover:border-[var(--lol-gold-2)]" @click="previewAdvice">
+          <Eye class="h-3 w-3" />
+          {{ t('liveAdvisor.freePreview') }}
+        </button>
+      </div>
+      <label v-if="status.configured" class="flex items-center gap-2 text-[11px] text-[var(--lol-text)]">
+        <input type="checkbox" class="accent-[#c29c6d]" :checked="showQuickAdvice" :disabled="savingPreference" @change="toggleAdvice" />
+        {{ t('liveAdvisor.autoDisplay') }}
+      </label>
       <p
         class="m-0 flex items-center gap-1.5 text-xs"
         :class="status.configured ? 'text-[var(--lol-gold-2)]' : 'text-[var(--lol-text)]'"
@@ -32,6 +53,7 @@
           autocomplete="off"
           spellcheck="false"
           :placeholder="t('liveAdvisor.keyPlaceholder')"
+          :aria-label="t('liveAdvisor.keyPlaceholder')"
           :disabled="saving"
           @keydown.enter.prevent="saveKey"
         />
@@ -45,8 +67,9 @@
         </button>
       </div>
 
-      <div class="flex flex-wrap gap-1.5">
+      <div v-if="status.configured" class="flex flex-wrap gap-1.5">
         <button
+          v-if="!quotaPaused"
           class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] bg-[#121d28]/80 px-2.5 text-[11px] text-[var(--lol-text)] hover:border-[var(--lol-gold-2)] hover:text-[var(--lol-ivory)] disabled:cursor-not-allowed disabled:opacity-45"
           type="button"
           :disabled="testing || !status.configured"
@@ -68,6 +91,7 @@
         </button>
 
         <button
+          v-if="!quotaPaused"
           class="inline-flex h-7 items-center gap-1 rounded border border-[var(--lol-border-soft)] bg-[#121d28]/80 px-2.5 text-[11px] text-[var(--lol-text)] hover:border-[var(--lol-gold-2)] hover:text-[var(--lol-ivory)]"
           type="button"
           @click="openDeveloperPortal"
@@ -88,6 +112,7 @@
         </button>
       </div>
 
+      <LiveAdvisorQuotaNotice v-if="quotaPaused && status.configured" :api-origin="status.apiOrigin" />
       <p
         v-if="feedback"
         class="m-0 rounded border px-2 py-1.5 text-[11px] leading-snug"
@@ -107,11 +132,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ExternalLink, KeyRound, RefreshCw, ShieldCheck, Sparkles, Trash2, Zap } from 'lucide-vue-next'
-import type { LiveAdvisorErrorCode, LiveAdvisorKeyStatus } from '../../shared/live-advisor-types.ts'
+import { ExternalLink, Eye, KeyRound, RefreshCw, ShieldCheck, Sparkles, Trash2, Zap } from 'lucide-vue-next'
+import type { LiveAdvisorErrorCode, LiveAdvisorKeyStatus, LiveAdvisorSessionUpdate } from '../../shared/live-advisor-types.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
+import LiveAdvisorQuotaNotice from './live-advisor/LiveAdvisorQuotaNotice.vue'
 
 const { t, locale } = useI18n()
 
@@ -126,6 +152,9 @@ const apiKeyInput = ref('')
 const editingKey = ref(false)
 const saving = ref(false)
 const testing = ref(false)
+const quotaPaused = ref(false)
+const showQuickAdvice = ref(true)
+const savingPreference = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
 const statusDescription = computed(() => {
@@ -150,6 +179,35 @@ async function refreshStatus() {
   if (!hasLiveAdvisorApi()) return
   const result = await electronAPI.liveAdvisor.getKeyStatus()
   if (result.success && result.data) status.value = result.data
+}
+
+async function previewAdvice() {
+  if (!hasElectronAPI()) return
+  try {
+    const result = await electronAPI.diagnostics.testShowQuickGuide()
+    if (!result.success) {
+      feedback.value = { type: 'error', message: t(result.error === 'match-active' ? 'liveAdvisor.previewBusy' : 'monitor.guideUnavailable') }
+      return
+    }
+    feedback.value = { type: 'success', message: t('liveAdvisor.preview.quickGuideOpened') }
+  } catch {
+    feedback.value = { type: 'error', message: t('monitor.guideUnavailable') }
+  }
+}
+
+async function toggleAdvice(event: Event) {
+  const input = event.target as HTMLInputElement
+  const enabled = input.checked
+  savingPreference.value = true
+  try {
+    await electronAPI.store.set('liveAdvisor.showQuickAdvice', enabled)
+    showQuickAdvice.value = enabled
+  } catch {
+    input.checked = showQuickAdvice.value
+    feedback.value = { type: 'error', message: t('liveAdvisor.preferenceFailed') }
+  } finally {
+    savingPreference.value = false
+  }
 }
 
 async function saveKey() {
@@ -194,6 +252,7 @@ async function runConnectionTest() {
   feedback.value = null
   try {
     const result = await electronAPI.liveAdvisor.analyze({ useSampleMatch: true, mode: 'items' })
+    if (result.errorCode === 'quota_exceeded') return
     if (!result.success || !result.data) {
       feedback.value = { type: 'error', message: formatError(result.errorCode, result.quota?.retryAfterSeconds, result.error) }
       return
@@ -219,7 +278,27 @@ function openDeveloperPortal() {
   void electronAPI.shell.openExternal(`${status.value.apiOrigin}/developer.html?locale=${portalLocale}&source=client`)
 }
 
+let unsubscribe: (() => void) | undefined
+let revision = -1
+function updateQuota(state: LiveAdvisorSessionUpdate) {
+  if (state.revision <= revision) return
+  revision = state.revision
+  quotaPaused.value = Boolean(state.quotaResetAt)
+  if (quotaPaused.value && feedback.value?.type === 'success') feedback.value = null
+}
+
 onMounted(() => {
   void refreshStatus()
+  if (hasElectronAPI() && window.electronAPI?.store) {
+    savingPreference.value = true
+    void electronAPI.store.get('liveAdvisor.showQuickAdvice')
+      .then(value => { showQuickAdvice.value = value !== false })
+      .catch(() => { feedback.value = { type: 'error', message: t('liveAdvisor.preferenceFailed') } })
+      .finally(() => { savingPreference.value = false })
+  }
+  if (!hasLiveAdvisorApi() || !window.electronAPI?.liveAdvisor?.getSession) return
+  unsubscribe = electronAPI.events.on('live-advisor-session-changed', updateQuota)
+  void electronAPI.liveAdvisor.getSession().then(updateQuota).catch(() => {})
 })
+onBeforeUnmount(() => unsubscribe?.())
 </script>

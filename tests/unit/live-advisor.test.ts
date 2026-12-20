@@ -13,6 +13,7 @@ import {
   type RosterChampionEntry,
 } from '../../src/main/services/live-advisor/live-snapshot.ts'
 import {
+  checkAdvisorCredits,
   extractAdvisorQuotaHeaders,
   mapClientLocaleToApiLocale,
   requestLiveMatchAdvice,
@@ -197,6 +198,25 @@ describe('buildSnapshotFromLiveClientData', () => {
 })
 
 describe('advisor-client', () => {
+  it('刷新额度只发送鉴权 HEAD，合并每日和永久额度，拒绝不明或重定向响应', async () => {
+    const headers = { 'x-credits-cost': '0', 'x-credits-remaining': '2', 'x-credits-bonus-remaining': '1' }
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { headers }))
+      .mockResolvedValueOnce(new Response(null, { headers: { ...headers, 'x-credits-bonus-remaining': '0' } }))
+      .mockResolvedValueOnce(new Response(null, { headers: { 'x-credits-remaining': '5' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers }))
+    const params = { apiOrigin: 'https://data.dtodo.cn', apiKey: 'test', locale: 'en-US' as const, fetchImpl }
+    expect(await checkAdvisorCredits(params)).toBe(true)
+    expect(await checkAdvisorCredits(params)).toBe(false)
+    expect(await checkAdvisorCredits(params)).toBeNull()
+    expect(await checkAdvisorCredits(params)).toBeNull()
+    expect(fetchImpl).toHaveBeenCalledTimes(4)
+    for (const [url, init] of fetchImpl.mock.calls) {
+      expect(url).toBe('https://data.dtodo.cn/api/v1/en/champions.json')
+      expect(init).toMatchObject({ method: 'HEAD', redirect: 'error', headers: { authorization: 'Bearer test' } })
+      expect(init?.body).toBeUndefined()
+    }
+  })
   it('uses the workspace proxy for HTTPS and bypasses it for local HTTP', async () => {
     const snapshot = buildFallbackMatchSnapshot({
       championId: 81, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN',

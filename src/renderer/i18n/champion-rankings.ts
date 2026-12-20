@@ -1,6 +1,6 @@
 export const championRankingsMessages = {
   'zh-CN': {
-    title: '海克斯英雄榜', description: 'ARAMGG 海克斯大乱斗统计', search: '搜索英雄名称、别名或称号',
+    title: '海克斯英雄榜', description: 'ARAMGG 海克斯大乱斗统计', search: '英雄名、称号、ID、昵称或拼音，如 VN、猴子、swk',
     hero: '英雄', tier: '梯队', winRate: '胜率', pickRate: '登场率',
     openDetails: '查看{name}的英雄详情', openFailed: '英雄详情未能打开，请重试。', championFallback: '英雄 #{id}',
     loading: '正在读取英雄数据…', loadFailed: '英雄数据加载失败，请重试。', apiUnavailable: '无法连接本地数据服务。',
@@ -12,7 +12,7 @@ export const championRankingsMessages = {
     evidence: '来源：{sources} · 区域：{regions} · 统计日期：{dates}', tencent: '腾讯', unknown: '未提供',
   },
   'en-US': {
-    title: 'ARAM: Mayhem champion rankings', description: 'ARAMGG ARAM: Mayhem statistics', search: 'Search name, alias or title',
+    title: 'ARAM: Mayhem champion rankings', description: 'ARAMGG ARAM: Mayhem statistics', search: 'Name, ID, title or nickname (VN, J4)',
     hero: 'Champion', tier: 'Tier', winRate: 'Win rate', pickRate: 'Pick rate',
     openDetails: 'View details for {name}', openFailed: 'Champion details could not open. Please retry.', championFallback: 'Champion #{id}',
     loading: 'Reading champion data…', loadFailed: 'Champion data could not load. Please retry.', apiUnavailable: 'The local data service is unavailable.',
@@ -24,7 +24,7 @@ export const championRankingsMessages = {
     evidence: 'Sources: {sources} · Regions: {regions} · Statistics dates: {dates}', tencent: 'Tencent', unknown: 'Not provided',
   },
   'zh-TW': {
-    title: '海克斯英雄榜', description: 'ARAMGG 海克斯大亂鬥統計', search: '搜尋英雄名稱、別名或稱號',
+    title: '海克斯英雄榜', description: 'ARAMGG 海克斯大亂鬥統計', search: '英雄名、稱號、ID、暱稱或拼音，如 VN、猴子、swk',
     hero: '英雄', tier: '梯隊', winRate: '勝率', pickRate: '登場率',
     openDetails: '查看{name}的英雄詳情', openFailed: '英雄詳情未能開啟，請重試。', championFallback: '英雄 #{id}',
     loading: '正在讀取英雄資料…', loadFailed: '英雄資料載入失敗，請重試。', apiUnavailable: '無法連接本機資料服務。',

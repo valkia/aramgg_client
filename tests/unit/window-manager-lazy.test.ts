@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ windows: [] as any[], top: true, side: true }))
+const mocks = vi.hoisted(() => ({ windows: [] as any[], top: true, side: true, gameFrontmost: false }))
+vi.mock('../../src/main/modules/windows-game-window.ts', () => ({ isWindowsGameFrontmost: () => mocks.gameFrontmost }))
 vi.mock('../../src/main/modules/mac-game-capture.ts', () => ({ getMacCaptureDiagnostics: () => ({}) }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -11,6 +12,7 @@ vi.mock('electron', async () => {
     webContents = Object.assign(new EventEmitter(), {
       getURL: () => this.url,
       setWindowOpenHandler: vi.fn(),
+      setBackgroundThrottling: vi.fn(),
       openDevTools: vi.fn(),
       send: vi.fn(),
     })
@@ -23,6 +25,7 @@ vi.mock('electron', async () => {
     isVisible() { return false }
     isMinimized() { return false }
     setAlwaysOnTop = vi.fn()
+    setBounds = vi.fn()
     moveTop = vi.fn()
     showInactive = vi.fn()
     isVisibleOnAllWorkspaces() { return false }
@@ -51,6 +54,7 @@ beforeEach(() => {
   vi.resetModules()
   mocks.windows.length = 0
   mocks.top = true
+  mocks.gameFrontmost = false
   mocks.side = true
 })
 afterEach(() => {
@@ -58,6 +62,29 @@ afterEach(() => {
 })
 
 describe('auxiliary window loading', () => {
+  it('主窗口不可见时仍更新局内面板，结束后恢复节流，手动隐藏不重新弹出', async () => {
+    const manager = await import('../../src/main/modules/window-manager.ts')
+    const { markRendererReady } = await import('../../src/main/modules/renderer-ready.ts')
+    const loading = Promise.all([manager.ensurePopupWindow(), manager.ensureFloatingWindow(), manager.ensureAugmentSidePanelWindow()])
+    await Promise.resolve()
+    for (const win of mocks.windows) markRendererReady(win.webContents)
+    const panels = await loading
+    manager.applyPopupWindowPreferences('InProgress')
+    for (const win of panels) expect(win.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false)
+    mocks.gameFrontmost = true
+    const floating = panels[1]
+    manager.raiseOverlayWindow(floating)
+    floating.isVisible = () => true
+    floating.moveTop.mockClear()
+    manager.refreshVisibleAugmentOverlayOrder(1000)
+    manager.refreshVisibleAugmentOverlayOrder(1200)
+    expect(floating.moveTop).toHaveBeenCalledOnce()
+    floating.emit('hide')
+    manager.refreshVisibleAugmentOverlayOrder(4500)
+    expect(floating.moveTop).toHaveBeenCalledOnce()
+    manager.applyPopupWindowPreferences('EndOfGame')
+    for (const win of panels) expect(win.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+  })
   it('restores requested Mac panels despite occlusion and respects explicit hiding', async () => {
     const manager = await import('../../src/main/modules/window-manager.ts')
     const { markRendererReady } = await import('../../src/main/modules/renderer-ready.ts')
@@ -70,18 +97,18 @@ describe('auxiliary window loading', () => {
     floating.showInactive.mockClear()
     // Electron can report false while the game covers an explicitly shown panel.
     floating.isVisible = () => false
-    manager.refreshVisibleMacAugmentOverlayOrder(1000)
-    manager.refreshVisibleMacAugmentOverlayOrder(2000)
-    manager.refreshVisibleMacAugmentOverlayOrder(2500)
+    manager.refreshVisibleAugmentOverlayOrder(1000)
+    manager.refreshVisibleAugmentOverlayOrder(2000)
+    manager.refreshVisibleAugmentOverlayOrder(2500)
     expect(floating.moveTop).toHaveBeenCalledTimes(process.platform === 'darwin' ? 2 : 0)
     expect(floating.showInactive).toHaveBeenCalledTimes(process.platform === 'darwin' ? 2 : 0)
     expect(side.moveTop).not.toHaveBeenCalled()
     floating.emit('hide')
-    manager.refreshVisibleMacAugmentOverlayOrder(5000)
+    manager.refreshVisibleAugmentOverlayOrder(5000)
     manager.raiseOverlayWindow(floating)
     floating.moveTop.mockClear()
     mocks.top = false
-    manager.refreshVisibleMacAugmentOverlayOrder(7000)
+    manager.refreshVisibleAugmentOverlayOrder(7000)
     expect(floating.moveTop).not.toHaveBeenCalled()
   })
   it('loads the popup once and waits beyond page load until Vue has mounted', async () => {

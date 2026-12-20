@@ -34,6 +34,7 @@ vi.mock('electron', async () => {
       getURL: () => this.url,
       send: vi.fn(),
       setWindowOpenHandler: vi.fn(),
+      setBackgroundThrottling: vi.fn(),
       openDevTools: vi.fn(),
     })
     constructor(options: any) { super(); this.options = options; this.bounds = options }
@@ -96,6 +97,22 @@ async function setup() {
 const macLevel = (onTop: boolean) => process.platform === 'darwin' ? [onTop ? 1 : 0] : []
 
 describe('champion window preferences', () => {
+  it('自动建议整窗透传，光标经过原速查标题位置也不拦截输入', async () => {
+    vi.useFakeTimers()
+    const { manager, popup } = await setup()
+    try {
+      manager.applyPopupWindowPreferences('InProgress')
+      manager.setPopupPresentation(true, true, true)
+      popup.showInactive()
+      const { x, y } = popup.getBounds()
+      mocks.cursor = { x: x + 20, y: y + 18 }
+      await vi.advanceTimersByTimeAsync(100)
+      manager.setQuickGuideDragging(true)
+      expect(manager.getPopupPresentation().dragging).toBe(false)
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
+    } finally { popup.hide(); vi.useRealTimers() }
+  })
   it('uses transparent compact bounds for click-through and restores interaction for the details window', async () => {
     const { manager, popup } = await setup()
     expect((popup as any).options).toMatchObject({ transparent: true, resizable: false })

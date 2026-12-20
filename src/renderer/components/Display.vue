@@ -44,6 +44,15 @@
                         </div>
                     </div>
                     <div class="home-overview-actions">
+                        <button v-if="shouldShowPostGameFloatingShare && !feedbackOpen" class="update-action accent"
+                            type="button" :title="t('display.shareReport')" :aria-label="t('display.shareReport')"
+                            :disabled="postGameShareLoading" @click="openPostGameShareFromFloatingButton">
+                            <Share2 class="update-action-icon" />
+                        </button>
+                        <button class="update-action" type="button" :title="t('feedback.button')"
+                            :aria-label="t('feedback.button')" @click="openFeedbackWidget">
+                            <MessageSquareText class="update-action-icon" />
+                        </button>
                         <button
                             v-if="showInstallUpdateAction"
                             class="update-action accent"
@@ -76,8 +85,8 @@
                 </div>
 
                 <ChampionMonitor />
-                <LiveAdvisorRecap />
                 <LiveAdvisorConfig />
+                <LiveAdvisorRecap />
             </main>
 
             <main
@@ -456,7 +465,7 @@
             />
 
             <button
-                v-if="shouldShowPostGameFloatingShare && !feedbackOpen"
+                v-if="activeSection !== 'home' && shouldShowPostGameFloatingShare && !feedbackOpen"
                 class="post-game-floating-share"
                 type="button"
                 :title="t('display.shareReport')"
@@ -468,6 +477,7 @@
             </button>
 
             <FeedbackWidget
+                v-show="activeSection !== 'home' || feedbackOpen"
                 ref="feedbackWidget"
                 @open-change="feedbackOpen = $event"
             />
@@ -507,6 +517,7 @@ import {
     Download,
     FolderSearch,
     Languages,
+    MessageSquareText,
     Minus,
     RefreshCw,
     RotateCw,

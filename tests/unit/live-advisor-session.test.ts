@@ -11,7 +11,9 @@ const m = vi.hoisted(() => ({
   keyConfigured: true,
   clock: 30,
   notify: vi.fn(),
+  showGuide: vi.fn(async () => ({ success: true })),
   analyze: vi.fn(),
+  credits: vi.fn(),
   snapshot: vi.fn(),
 }))
 
@@ -32,6 +34,7 @@ vi.mock('../../src/main/auto-screenshot-service.ts', () => ({
 vi.mock('../../src/main/modules/app-store.ts', () => ({ default: m.store }))
 vi.mock('../../src/main/modules/logger.ts', () => ({ default: { debug: vi.fn(), warn: vi.fn() } }))
 vi.mock('../../src/main/modules/window-manager.ts', () => ({ notifyAllWindows: m.notify }))
+vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.showGuide }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({
   getLCUServiceInstance: () => ({ getLiveClientAllGameData: async () => ({ status: 200, data: {
     gameData: { gameMode: 'KIWI', gameTime: m.clock }, activePlayer: { riotId: 'Local#TEST' },
@@ -40,9 +43,11 @@ vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({
 }))
 vi.mock('../../src/main/services/live-advisor/service.ts', () => ({
   analyzeLiveMatch: m.analyze, collectLiveAdvisorSnapshot: m.snapshot, hasLiveAdvisorApiKey: () => m.keyConfigured,
+  checkLiveAdvisorCredits: m.credits,
 }))
 
 import {
+  analyzeLiveAdvisorManually, onLiveAdvisorKeyChanged, refreshLiveAdvisorQuota,
   applyLiveAdvisorFinalStats, deleteLiveAdvisorRecap, getLiveAdvisorRecap, getLiveAdvisorRecapToken, getLiveAdvisorSession, setLiveAdvisorGameflow,
 } from '../../src/main/services/live-advisor/session.ts'
 
@@ -74,7 +79,194 @@ describe('live advisor match events', () => {
 
   afterEach(() => {
     setLiveAdvisorGameflow('GameStart')
+    onLiveAdvisorKeyChanged()
     vi.useRealTimers()
+  })
+
+  const exhausted = { success: false, httpStatus: 429, errorCode: 'quota_exceeded' }
+
+  it('仅在自动分析成功时打开速查，不为展示额外请求或在 429 时弹出', async () => {
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    expect(m.showGuide).not.toHaveBeenCalled()
+    m.dead = true
+    await tick()
+    expect(m.showGuide).toHaveBeenCalledExactlyOnceWith('advisor', expect.any(Function), 119)
+    const allowed = m.showGuide.mock.calls[0][1]
+    expect(allowed()).toBe(true)
+    await tick()
+    expect(m.analyze).toHaveBeenCalledOnce()
+    m.dead = false
+    await tick()
+    expect(allowed()).toBe(false)
+    m.analyze.mockResolvedValueOnce(exhausted)
+    m.candidates = [1, 2, 3]
+    await tick()
+    expect(m.showGuide).toHaveBeenCalledOnce()
+  })
+
+  it('选卡分析过期、重随或对局结束后不能抢出旧建议', async () => {
+    setLiveAdvisorGameflow('InProgress')
+    m.candidates = [11, 12, 13]
+    await tick(0)
+    expect(m.showGuide).toHaveBeenCalledOnce()
+    const allowed = m.showGuide.mock.calls[0][1]
+    expect(allowed()).toBe(true)
+    m.candidates = [11, 12, 14]
+    expect(allowed()).toBe(false)
+    await tick()
+    expect(m.showGuide).toHaveBeenCalledOnce()
+    setLiveAdvisorGameflow('EndOfGame')
+    expect(allowed()).toBe(false)
+  })
+
+  it('额度不足跨局暂停，继续更新本地候选，在北京时间 08:00 只分析当前仍有效的选择', async () => {
+    vi.setSystemTime(new Date('2026-12-20T07:59:30+08:00'))
+    m.analyze.mockResolvedValueOnce(exhausted)
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    const reset = Date.parse('2026-12-20T08:00:00+08:00')
+    expect(getLiveAdvisorSession().quotaResetAt).toBe(reset)
+    expect(m.store.get('liveAdvisor.quotaResetAt')).toBe(reset)
+    m.dead = false
+    await tick()
+    m.dead = true
+    await tick()
+    setLiveAdvisorGameflow('GameStart')
+    m.dead = false
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.candidates = [1053, 2083, 1336]
+    await tick(10)
+    m.candidates = [2083, 1336, 1048]
+    await tick(13)
+    expect(getLiveAdvisorSession().snapshot?.request.candidateAugments).toEqual(m.candidates)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(m.credits).not.toHaveBeenCalled()
+    await tick(1.01)
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+    expect(m.store.has('liveAdvisor.quotaResetAt')).toBe(false)
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+    expect(m.analyze).toHaveBeenLastCalledWith({}, expect.objectContaining({
+      request: expect.objectContaining({ candidateAugments: m.candidates }),
+    }))
+    await tick(8)
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('重启恢复暂停，刷新合并并发请求，失败时保持暂停，充值后取消且不补跑已结束的事件', async () => {
+    vi.setSystemTime(new Date('2026-12-19T23:00:00Z'))
+    m.store.set('liveAdvisor.quotaResetAt', Date.parse('2026-12-20T00:00:00Z'))
+    vi.resetModules()
+    const next = await import('../../src/main/services/live-advisor/session.ts')
+    next.setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    m.dead = false
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.credits.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    expect((await next.refreshLiveAdvisorQuota()).success).toBe(false)
+    expect((await next.refreshLiveAdvisorQuota()).error).toBe('quota_exceeded')
+    expect(next.getLiveAdvisorSession().quotaResetAt).toBeTruthy()
+    const checks = await Promise.all([next.refreshLiveAdvisorQuota(), next.refreshLiveAdvisorQuota()])
+    expect(checks.every(x => x.success)).toBe(true)
+    expect(m.credits).toHaveBeenCalledTimes(3)
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.dead = true
+    await tick()
+    expect(m.analyze).toHaveBeenCalledOnce()
+    next.setLiveAdvisorGameflow('GameStart')
+  })
+
+  it('手动分析仍可用，成功时取消暂停，网络报错不解除暂停', async () => {
+    m.analyze.mockResolvedValueOnce(exhausted).mockResolvedValueOnce({ success: false, errorCode: 'network_error' })
+    await analyzeLiveAdvisorManually({ useSampleMatch: true })
+    expect(getLiveAdvisorSession().quotaResetAt).toBeTruthy()
+    await analyzeLiveAdvisorManually({ useSampleMatch: true })
+    expect(getLiveAdvisorSession().quotaResetAt).toBeTruthy()
+    await analyzeLiveAdvisorManually({ useSampleMatch: true })
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+  })
+
+  it('旧 Key 的迟到拒绝不会暂停新 Key，清除 Key 后删除旧暂停', async () => {
+    let complete!: () => void
+    m.analyze.mockImplementationOnce(() => new Promise(resolve => { complete = () => resolve(exhausted) }))
+    const pending = analyzeLiveAdvisorManually({ useSampleMatch: true })
+    onLiveAdvisorKeyChanged()
+    complete()
+    await pending
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+    m.analyze.mockResolvedValueOnce(exhausted)
+    await analyzeLiveAdvisorManually({ useSampleMatch: true })
+    onLiveAdvisorKeyChanged()
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+    expect(m.store.has('liveAdvisor.quotaResetAt')).toBe(false)
+  })
+
+  it('换 Key 时免费核对新额度，旧查询不能错误解除暂停', async () => {
+    m.analyze.mockResolvedValueOnce(exhausted)
+    await analyzeLiveAdvisorManually({ useSampleMatch: true })
+    let resolveOld!: (result: boolean) => void
+    m.credits.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const oldCheck = refreshLiveAdvisorQuota()
+    onLiveAdvisorKeyChanged(true)
+    resolveOld(true)
+    await oldCheck
+    expect(getLiveAdvisorSession().quotaResetAt).toBeTruthy()
+    onLiveAdvisorKeyChanged(true)
+    await tick()
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+    expect(m.credits).toHaveBeenCalledTimes(3)
+    expect(m.analyze).toHaveBeenCalledOnce()
+  })
+
+  it('普通 429 仅按服务器冷却，候选到期后继续分析', async () => {
+    m.analyze.mockResolvedValueOnce({ success: false, httpStatus: 429, errorCode: 'rate_limited', quota: { retryAfterSeconds: 6 } })
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    m.candidates = [1053, 2083, 1336]
+    await tick(4)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(getLiveAdvisorSession().quotaResetAt).toBeNull()
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('短时间死亡状态抖动只合并完全相同的输入，装备变化、新候选和后续死亡不受影响', async () => {
+    let items = [3006]
+    m.snapshot.mockImplementation(async () => ({ data: {
+      source: 'live-client', locale: 'zh-CN', capturedAt: Date.now(), summary: { myChampionId: 119 },
+      request: { myChampion: 119, myItems: items, myAugments: [], candidateAugments: m.candidates, gameState: { gameTimeSeconds: m.clock } },
+    } }))
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    for (let i = 0; i < 2; i++) {
+      m.dead = true
+      await tick()
+      m.dead = false
+      await tick()
+    }
+    expect(m.analyze).toHaveBeenCalledOnce()
+    items = [3006, 1036]
+    m.dead = true
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+    m.dead = false
+    await tick(12)
+    m.dead = true
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(3)
+    m.candidates = [1053, 2083, 1336]
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(4)
   })
 
   it('refreshes locally until a key is saved and then analyzes the active choices', async () => {
