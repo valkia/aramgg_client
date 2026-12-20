@@ -67,11 +67,9 @@ export class LiveAdvisorApiKeyStore {
     }
   }
 
-  readPlainKey(): string | null {
-    const raw = this.store.get(API_KEY_STORE_KEY)
-    if (!isStoredKeyRecord(raw)) return null
+  private decodeKey(raw: StoredKeyRecord, encryptionAvailable: boolean | null): string | null {
     if (raw.mode === 'safeStorage') {
-      if (!this.canEncrypt() || !this.safeStorage) return null
+      if (!encryptionAvailable || !this.safeStorage) return null
       try {
         const decrypted = this.safeStorage.decryptString(Buffer.from(raw.value, 'base64'))
         return validateApiKeyFormat(decrypted)
@@ -82,11 +80,19 @@ export class LiveAdvisorApiKeyStore {
     return validateApiKeyFormat(raw.value)
   }
 
+  readPlainKey(): string | null {
+    const raw = this.store.get(API_KEY_STORE_KEY)
+    if (!isStoredKeyRecord(raw)) return null
+    return this.decodeKey(raw, raw.mode === 'safeStorage' ? this.canEncrypt() : null)
+  }
+
   getStatus(): LiveAdvisorKeyStatus {
     const raw = this.store.get(API_KEY_STORE_KEY)
-    const encryptionAvailable = this.canEncrypt()
-    const key = this.readPlainKey()
-    if (!key || !isStoredKeyRecord(raw)) {
+    // macOS 上探测加密能力也可能弹出钥匙串对话框。只为已加密的记录检查一次。
+    const record = isStoredKeyRecord(raw) ? raw : null
+    const encryptionAvailable = record?.mode === 'safeStorage' ? this.canEncrypt() : null
+    const key = record && this.decodeKey(record, encryptionAvailable)
+    if (!key || !record) {
       return {
         configured: false,
         maskedKey: null,
@@ -99,7 +105,7 @@ export class LiveAdvisorApiKeyStore {
       configured: true,
       maskedKey: maskApiKey(key),
       encryptionAvailable,
-      storageMode: raw.mode,
+      storageMode: record.mode,
       apiOrigin: this.apiOrigin,
     }
   }

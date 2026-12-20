@@ -52,6 +52,25 @@ const SAMPLE_ROSTER: RosterChampionEntry[] = [
 ]
 
 describe('LiveAdvisorApiKeyStore', () => {
+  it('未配置或已清除 Key 时不探测系统钥匙串，读取加密状态时只探测一次', () => {
+    const store = makeMemoryStore()
+    const safeStorage = makeFakeSafeStorage()
+    const probe = vi.spyOn(safeStorage, 'isEncryptionAvailable')
+    const keyStore = new LiveAdvisorApiKeyStore({ store, safeStorage, apiOrigin: 'https://data.dtodo.cn' })
+    expect(keyStore.getStatus()).toMatchObject({ configured: false, encryptionAvailable: null })
+    expect(keyStore.readPlainKey()).toBeNull()
+    expect(probe).not.toHaveBeenCalled()
+
+    expect(keyStore.saveKey('hx_live_secret_token_987654').ok).toBe(true)
+    probe.mockClear()
+    expect(keyStore.getStatus()).toMatchObject({ configured: true, encryptionAvailable: true })
+    expect(probe).toHaveBeenCalledTimes(1)
+    probe.mockClear()
+    expect(keyStore.clearKey().configured).toBe(false)
+    expect(keyStore.getStatus().configured).toBe(false)
+    expect(probe).not.toHaveBeenCalled()
+  })
+
   it('validates format and masks personal keys safely', () => {
     expect(validateApiKeyFormat('hx_live_abcdefgh12345678')).toBe('hx_live_abcdefgh12345678')
     expect(validateApiKeyFormat('  hx_live_abcdefgh12345678  ')).toBe('hx_live_abcdefgh12345678')

@@ -7,7 +7,8 @@ export type LiveAdvisorStorageMode = 'safeStorage' | 'plain-fallback' | 'none'
 export interface LiveAdvisorKeyStatus {
   configured: boolean
   maskedKey: string | null
-  encryptionAvailable: boolean
+  /** 未访问系统钥匙串时为 null。 */
+  encryptionAvailable: boolean | null
   storageMode: LiveAdvisorStorageMode
   apiOrigin: string
 }
