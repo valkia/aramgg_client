@@ -25,6 +25,11 @@ function Get-VisibleClient {
         Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 }
 
+# electron-builder 会将构建号作为 Windows 文件版本的第四段。
+function Get-ReleaseVersion($versionInfo) {
+    return ([version]$versionInfo.ProductVersion).ToString(3)
+}
+
 function Wait-ForResult($label, $seconds, [scriptblock]$probe) {
     $deadline = (Get-Date).AddSeconds($seconds)
     do {
@@ -38,7 +43,9 @@ function Wait-ForResult($label, $seconds, [scriptblock]$probe) {
 
 $setup = Start-Process "$env:RUNNER_TEMP\old.exe" -ArgumentList '/S', '/currentuser', "/D=$install" -PassThru
 if (-not $setup.WaitForExit(120000) -or $setup.ExitCode -ne 0) { throw 'Initial install failed' }
-if ((Get-Item $exe).VersionInfo.ProductVersion -ne $env:OLD_VERSION) { throw 'Wrong installed version' }
+$installed = (Get-Item $exe).VersionInfo
+Write-Host "Installed Windows product version $($installed.ProductVersion)"
+if ((Get-ReleaseVersion $installed) -ne $env:OLD_VERSION) { throw 'Wrong installed version' }
 Write-Host "Installed $env:OLD_VERSION from the official release"
 if (-not (Get-VisibleClient)) {
     Start-Process $exe -ArgumentList '--force-renderer-accessibility'
@@ -69,8 +76,9 @@ Write-Host "Invoking $($button.Current.Name)"
 $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 $restarted = Wait-ForResult 'new app window after automatic installation' 150 {
     $app = Get-VisibleClient
-    if ($app -and $app.Id -ne $old.Id -and $app.MainModule.FileVersionInfo.ProductVersion -eq $target) { $app }
+    if ($app -and $app.Id -ne $old.Id -and (Get-ReleaseVersion $app.MainModule.FileVersionInfo) -eq $target) { $app }
 }
+Write-Host "Restarted Windows product version $($restarted.MainModule.FileVersionInfo.ProductVersion)"
 Wait-ForResult 'new version reports no further update' 90 {
     Read-UpdateEvents | Where-Object { $_ -match 'app update not available ' -and $_.Contains('"currentVersion":"' + $target + '"') }
 }
