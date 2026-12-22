@@ -1,0 +1,54 @@
+name: Verify Windows upgrade
+run-name: Verify Windows upgrade from ${{ inputs.from_version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: '旧版正式安装包的版本号（不带 v）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      OLD_VERSION: ${{ inputs.from_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check official Windows releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $target = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:OLD_VERSION -notmatch '^\d+\.\d+\.\d+$' -or [version]$env:OLD_VERSION -ge [version]$target) {
+            throw 'Expected a previous stable version'
+          }
+          foreach ($version in @($env:OLD_VERSION, $target)) {
+            $release = gh api "repos/valkia/aramgg_client/releases/tags/v$version" | ConvertFrom-Json
+            $asset = @($release.assets | Where-Object name -like '*.exe')
+            if ($release.draft -or $release.prerelease -or $release.tag_name -ne "v$version" -or
+                $asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') {
+              throw "Missing official Windows release for $version"
+            }
+            if ($version -eq $target) {
+              "TARGET_SHA256=$($asset[0].digest.Substring(7))" >> $env:GITHUB_ENV
+            } else {
+              gh release download "v$version" --repo valkia/aramgg_client --pattern '*.exe' --output "$env:RUNNER_TEMP\old.exe"
+              if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$env:RUNNER_TEMP\old.exe").Hash -ne $asset[0].digest.Substring(7)) {
+                throw 'Previous installer digest mismatch'
+              }
+            }
+          }
+      - name: Install old app and verify production update through restart
+        shell: powershell
+        env:
+          TEST_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tests/electron/verify-windows-upgrade.ps1

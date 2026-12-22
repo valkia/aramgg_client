@@ -129,7 +129,7 @@ npm run build
 npx -p npm@10 npm ci --ignore-scripts
 ```
 
-向线上客户端推广新版本时，还需要更新远端 `/api/client/v1/config` 中的 `client.latestVersion`、`client.downloadUrl` 和更新日志。仅发布到 GitHub 时不修改此配置。自动更新链路未完整验证前保持 `client.autoUpdateEnabled` 关闭。
+向线上客户端推广新版本时，更新远端 `/api/client/v1/config` 中的 `client.latestVersion`、`client.downloadUrl` 和更新日志。仅发布到 GitHub 时不修改此配置。Windows 发版全程保留 `client.autoUpdateEnabled: true` 和原更新目录，按[更新验收清单](docs/ELECTRON_APP_UPDATE_STRATEGY.md#测试清单)验证旧版升级。Mac 继续手动更新。
 
 </details>
 

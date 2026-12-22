@@ -61,7 +61,11 @@ The GitHub release workflow runs on Node `22.18.0` with npm 10, installs with `n
 
 After dependency or lockfile changes, verify the lockfile with `npx -p npm@10 npm ci --ignore-scripts` before publishing. Use the existing `npm run release:*` scripts so `npm version` creates the version commit and annotated tag; avoid ad hoc lightweight release tags. If a bad release tag must be cleaned up, delete the intended local and remote tags explicitly and recreate only the confirmed version tag.
 
-Older clients see future app release notes through the remote `/api/client/v1/config` response. After publishing a new installer, update `client.latestVersion`, `client.downloadUrl`, and `client.changelog` or `client.releaseNotes`; keep `client.autoUpdateEnabled` false unless the `electron-updater` feed has been fully tested. Do not rely on the packaged local changelog fallback for future versions.
+Older clients see future app release notes through the remote `/api/client/v1/config` response. After publishing a new installer, update `client.latestVersion`, `client.downloadUrl`, and `client.changelog` or `client.releaseNotes`. Do not rely on the packaged local changelog fallback for future versions.
+
+Keep Windows automatic updates enabled across releases. Preserve `electron.autoUpdateEnabled: true` in the API source and `client.autoUpdateEnabled: true` in every production client locale, with `client.updateFeedUrl` set to `https://cdn.dtodo.cn/hextech/aramgg-electron/windows/`. Do not turn the switch off during packaging, deployment, or verification unless the user explicitly requests it. Keep macOS updates manual.
+
+Verify the Windows installer and blockmap against the official release before publishing the matching `latest.yml`. If verification fails, keep the last working feed and report the problem. Check the live config, feed, and upgrade from the previous stable Windows version before declaring the release verified.
 
 Match-history production uploads are release-gated. Source and local packages must default to localhost; only `.github/workflows/release-windows.yml` may inject `ARAMGG_DISTRIBUTION_CHANNEL=official` with the production `ARAMGG_MATCH_HISTORY_UPLOAD_ORIGIN`. Keep the runtime check for both `app.isPackaged` and the official channel, and do not reuse the read-only `ARAMGG_DATA_API_ORIGIN` for uploads.
 
@@ -75,7 +79,7 @@ Renderer-initiated IPC registrations must use `src/main/security/trusted-ipc.ts`
 
 Manifest logical paths and resource URLs must go through `src/shared/client-data-security.ts`; do not join remote path strings directly to writable directories. Additional data origins must be explicit HTTPS origins, except localhost HTTP used for development.
 
-Remote config may propose an updater feed but must never extend the built-in feed-origin or Windows publisher trust roots. Keep automatic updates disabled until the production origin, Authenticode publisher CN, and signed installer have been verified together.
+Remote config may propose an updater feed but must never extend the built-in feed-origin or Windows publisher trust roots. Preserve the existing Windows update policy during routine releases. When migrating to signed updates, verify the production origin, Authenticode publisher CN, and signed installer together before enforcing publisher verification.
 
 ARAM champ-select recommendation code must remain read-only. Do not connect `pickOrBan`, `benchSwap`, `action`, `acceptTrade`, or `declineTrade` to recommendation flows; keep executable LCU writes isolated to their existing feature areas such as rune pages.
 

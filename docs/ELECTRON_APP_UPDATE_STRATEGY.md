@@ -1,6 +1,6 @@
 # Electron 客户端版本更新方案
 
-本文档记录 aramgg Electron 客户端的版本发布和自动更新方案。当前 GitHub Releases 发布链路已经验证可用；主界面已接入版本提示、下载入口、更新日志展示和 `electron-updater` 自动下载/重启安装流程。自动更新默认不启用，只有远端 `client.autoUpdateEnabled: true` 时才会读取 `client.updateFeedUrl`。更新 feed 按腾讯 OSS/COS HTTPS 静态目录发布，由本地发布流程上传，不在 GitHub Runner 中执行跨境大文件上传。
+Windows 正式版持续开启自动更新，macOS 手动更新。发版时保留生产配置中的 `client.autoUpdateEnabled: true` 和现有 `client.updateFeedUrl`。GitHub Actions 构建正式安装包，本地发布流程将 Windows 更新文件同步到腾讯 COS 和 CDN。
 
 ## 目标
 
@@ -71,7 +71,7 @@ GitHub Release v0.2.0/
 - 当前客户端版本、远端最新版本和更新提示。
 - `client.downloadUrl` 对应的“下载更新”入口。
 - 页脚“更新日志”弹窗，优先展示远端 `client.changelog` / `client.releaseNotes`，字段缺失时回退到打包内的本地兜底日志。
-- `client.autoUpdateEnabled` + `client.updateFeedUrl` 对应的应用内自动更新源；默认关闭，打开后主进程使用 `electron-updater` 检查、下载，并在下载完成后由用户点击重启安装。
+- Windows 主进程按 `client.autoUpdateEnabled` 和 `client.updateFeedUrl` 检查并下载更新。下载完成后可点击重启安装，正常退出也会触发安装。
 
 旧客户端要看到未来版本的更新日志，必须先把未来版本条目发布到远端 `config`；打包内本地兜底日志无法覆盖尚未发布时不存在的版本。
 
@@ -85,8 +85,8 @@ GitHub Release v0.2.0/
     "latestVersion": "0.2.0",
     "minimumVersion": "0.1.0",
     "downloadUrl": "https://data.dtodo.cn/downloads/aramgg-electron/latest",
-    "autoUpdateEnabled": false,
-    "updateFeedUrl": "https://your-bucket.cos.ap-shanghai.myqcloud.com/aramgg-electron/windows/",
+    "autoUpdateEnabled": true,
+    "updateFeedUrl": "https://cdn.dtodo.cn/hextech/aramgg-electron/windows/",
     "changelog": [
       {
         "version": "0.2.0",
@@ -103,9 +103,9 @@ GitHub Release v0.2.0/
 }
 ```
 
-`autoUpdateEnabled` 是自动下载/安装总开关，默认保持 `false`。`updateFeedUrl` 指向目录，不是单个安装包；只有开关为 `true` 时客户端才会使用该目录。该目录需要能直接读取 `latest.yml`、安装包 `.exe` 和 `.blockmap`。如果误配置到 `latest.yml`，客户端会归一化到所在目录。
+生产 API 的 `electron.autoUpdateEnabled` 保持为 `true`，所有语言的客户端配置都应返回 `client.autoUpdateEnabled: true`。除非用户明确要求关闭，发版和验收期间均保留该设置。更新目录需要能直接读取 `latest.yml`、安装包 `.exe` 和 `.blockmap`。
 
-远端配置只负责提供候选 feed，不能扩展本地信任根。生产启用前必须在 `src/main/app-update-service.ts` 中写入固定的 feed origin 和签名证书发布者 CN；任一列表为空时，客户端都会拒绝配置自动更新。开发环境可以在 `ARAMGG_ALLOW_DEV_UPDATE_CHECK=1` 时，通过 `ARAMGG_UPDATE_ALLOWED_ORIGINS` 和 `ARAMGG_UPDATE_PUBLISHER_NAMES` 测试本地 feed。
+远端配置只负责提供候选 feed，不能扩展本地信任根。Windows 当前固定信任生产 CDN 来源，尚未强制校验 Authenticode 发布者。开发环境可以在 `ARAMGG_ALLOW_DEV_UPDATE_CHECK=1` 时，通过 `ARAMGG_UPDATE_ALLOWED_ORIGINS` 和 `ARAMGG_UPDATE_PUBLISHER_NAMES` 测试本地 feed。
 
 本地开发和 CI 也可以用环境变量覆盖：
 
@@ -126,7 +126,7 @@ ARAMGG_UPDATE_PUBLISHER_NAMES=Example Publisher CN
 - 未配置 feed URL 时不检查更新。
 - 打包后生产环境才自动检查。
 - 用户主动点击检查更新时，可以触发一次显式检查。
-- 下载完成后不会静默安装，需要用户点击主界面里的重启安装按钮。
+- 下载完成后可点击主界面的重启安装按钮，也可在正常退出时安装。
 
 ## 客户端运行流程
 
@@ -167,25 +167,27 @@ Electron 的页面更新属于应用本体更新的一部分：
 - 不在仓库或安装包内放上传凭证、CDN 写入 token 或管理员 token。
 - Renderer 不直接访问 `electron-updater`。
 - `contextIsolation`、`sandbox`、`webSecurity` 保持开启。
-- 正式启用自动更新前必须完成 Authenticode 代码签名，并把证书发布者 CN 固定到本地信任根；当前安装包状态为 `NotSigned`。
+- 迁移到签名更新时，先联合验证正式来源、证书发布者 CN 和签名安装包，再启用发布者校验。常规发版保留已有更新策略。
 - 更新包 hash 由 `latest.yml` 校验，发布端不能被未授权写入。
 
 ## 测试清单
 
-发布链路已验证。切到腾讯 OSS/COS feed 后，每次正式发布前需要完成端到端更新测试：
+每次正式发布都要验证旧版到新版的更新链路。
 
-1. 安装旧版本，例如 `0.1.4`。
-2. 修改版本号并重新发布新版本，例如 `0.1.5`。
-3. 确认 GitHub Release 包含 `.exe`、`.blockmap`、`latest.yml`。
-4. 先保持 `client.autoUpdateEnabled: false`，更新远端 `/api/client/v1/config` 的 `client.latestVersion`、`client.downloadUrl` 和 `client.changelog`，确认旧版本只展示更新提示和手动下载入口。
-5. 使用本地发布流程上传 `latest.yml`、安装包 `.exe` 和 `.blockmap` 到腾讯 OSS/COS 的 `client.updateFeedUrl` 目录。
-6. 在小范围测试配置里设置 `client.autoUpdateEnabled: true` 和 `client.updateFeedUrl`，启动旧版本，确认能发现新版本。
+生产配置与更新目录就绪后，在 GitHub Actions 手动运行 `Verify Windows upgrade`，输入上一个正式版本号（不带 `v`）。工作流只在一次性 Windows 环境运行，核对安装包来源和下载摘要，点击「重启安装」，确认新进程版本和更新状态。它不会发布制品或修改生产配置。
+
+1. 选取上一个正式发行的 Windows 版本，跳过未发布安装包的标签。
+2. 核对 GitHub Release 的 `.exe`、`.blockmap`、`latest.yml`，验证版本号、文件名、大小和摘要。
+3. 上传安装包和差分文件，验证后再切换 `latest.yml`。若校验失败，保留上一份可用更新源并报告原因。
+4. 更新远端版本号、下载地址和多语更新说明，保留自动更新开关与更新目录。
+5. 检查所有客户端语言的 `config` 和 `config.json` 都返回新版本、正确目录和 `autoUpdateEnabled: true`。
+6. 在干净的 Windows 环境中启动旧版，使用生产配置自动发现新版本。
 7. 验证下载进度、下载完成、重启安装和版本号变化。
 8. 验证没有更新时的状态。
 9. 验证网络失败、`latest.yml` 异常、hash 不匹配时的错误提示。
 10. 验证开发模式默认不会误触发更新。
 11. 验证 renderer 页面变更能随应用更新生效。
-12. 验证非白名单 feed origin、错误发布者、未签名和签名不匹配的安装包均被拒绝。
+12. 验证非白名单更新源被拒绝。启用签名校验后再验证错误发布者、未签名和签名不匹配的安装包均被拒绝。
 
 ## 待定问题
 
