@@ -30,9 +30,15 @@ try {
   const env = { ...process.env, NODE_ENV: 'production', ARAMGG_RELEASE_SMOKE_TEST: '1',
     ARAMGG_RELEASE_SMOKE_OUTPUT: output, ARAMGG_RELEASE_SMOKE_DATA_DIR: userData,
     APPDATA: path.join(temporary, 'app-data') }
-  if (process.argv[4]) env.ARAMGG_RELEASE_SMOKE_OCR_FIXTURE = path.resolve(process.argv[4])
+  if (process.argv[4]) {
+    env.ARAMGG_RELEASE_SMOKE_OCR_FIXTURE = path.resolve(process.argv[4])
+    env.ARAMGG_OCR_LOCALE ||= 'zh-CN'
+  }
   delete env.ELECTRON_RUN_AS_NODE
-  const child = spawn(executable, ['--release-smoke-test', `--user-data-dir=${userData}`], {
+  // Chromium's macOS keychain is shared across user-data directories.
+  const args = ['--release-smoke-test', `--user-data-dir=${userData}`]
+  if (process.platform === 'darwin') args.push('--use-mock-keychain')
+  const child = spawn(executable, args, {
     cwd: temporary, env, stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', (data) => { stdout += data })
@@ -60,6 +66,9 @@ try {
     report = JSON.parse(await readFile(path.join(output, 'report.json'), 'utf8'))
   } catch (error) {
     throw new Error(`Packaged app produced no valid report: exit=${code}, signal=${signal}, timeout=${timedOut}. See ${output}/stderr.log`, { cause: error })
+  }
+  if (process.platform === 'darwin' && /keychain_password_mac\.mm|Keychain lookup failed/i.test(stderr)) {
+    throw new Error(`Unexpected macOS keychain access during packaged smoke. See ${output}/stderr.log`)
   }
   const expectedRoutes = ['#/display', '#/augment-overlay', '#/floating-overlay', '#/augment-side-panel']
   if (timedOut || code !== 0 || !report.passed || !report.packaged ||
