@@ -11,6 +11,15 @@ export const matchDetailMessages = {
     openFailed: 'Unable to open details. Refresh match history and retry; up to 4 detail windows can stay open.',
     snapshotHint: 'Query snapshot · {time}. Open details remain available after paging; reopen after changing language.',
   },
+  'ko-KR': {
+    title: '경기 상세 정보',
+    open: '새 창에서 열기',
+    opening: '여는 중…',
+    loading: '경기 정보 불러오는 중…',
+    expired: '이 경기 정보를 사용할 수 없습니다. 메인 창에서 전적을 새로 고친 뒤 다시 여세요.',
+    openFailed: '상세 정보를 열 수 없습니다. 전적을 새로 고친 뒤 다시 시도하세요. 상세 창은 최대 4개까지 열 수 있습니다.',
+    snapshotHint: '조회 시점 {time} · 페이지를 이동해도 창은 유지됩니다. 언어를 변경한 경우 창을 다시 여세요.',
+  },
   'zh-TW': {
     title: '對局詳情', open: '在獨立視窗查看', opening: '正在開啟…', loading: '正在讀取對局快照…',
     expired: '此對局快照已失效，請回主視窗重新整理戰績後再次開啟。',

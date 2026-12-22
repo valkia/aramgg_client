@@ -74,7 +74,13 @@ function isVersionLowerThan(currentVersion: unknown, targetVersion: unknown): bo
   return comparison.isNewer
 }
 
-function getSeverityText(severity: VersionSeverity): string {
+function getSeverityText(severity: VersionSeverity, locale?: string): string {
+  if (locale === 'ko-KR') {
+    if (severity === 'major') return '업데이트를 적극 권장합니다'
+    if (severity === 'minor') return '업데이트를 권장합니다'
+    if (severity === 'patch') return '패치가 있습니다'
+    return '최신 버전입니다'
+  }
   if (severity === 'major') {
     return '最好更新'
   }
@@ -122,8 +128,8 @@ export async function getVersionInfo() {
     shouldPrompt,
     isNewer: comparison.isNewer,
     isBelowMinimumVersion,
-    statusText: getSeverityText(comparison.severity),
-    changelog: getChangelogEntries(config, clientConfig),
+    statusText: getSeverityText(comparison.severity, activeData?.locale || config?.locale),
+    changelog: getChangelogEntries(config, clientConfig, activeData?.locale || config?.locale),
   }
 }
 

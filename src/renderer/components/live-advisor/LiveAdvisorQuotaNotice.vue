@@ -22,6 +22,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { mapClientLocaleToApiLocale } from '../../../shared/api-locale'
 import { ExternalLink, RefreshCw } from 'lucide-vue-next'
 import { electronAPI } from '../../native/electron-api.ts'
 
@@ -47,7 +48,7 @@ async function refresh() {
 }
 
 function openPortal() {
-  const lang = locale.value === 'en-US' ? 'en' : locale.value
+  const lang = mapClientLocaleToApiLocale(locale.value)
   window.addEventListener('focus', refresh, { once: true })
   void electronAPI.shell.openExternal(`${props.apiOrigin}/developer.html?locale=${lang}&source=client`)
 }

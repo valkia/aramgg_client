@@ -47,7 +47,8 @@
     "electronLanguages": [
       "zh-CN",
       "en-US",
-      "zh-TW"
+      "zh-TW",
+      "ko"
     ],
     "files": [
       "dist/**/*",

@@ -138,12 +138,12 @@ describe('live advisor UI redesign & tier augment targets', () => {
     expect(panel.text()).toContain('白银强力')
   })
 
-  it.each(['zh-CN', 'zh-TW', 'en-US'])('快捷卡片和设置显示恢复时间 %s', async locale => {
+  it.each(['zh-CN', 'zh-TW', 'en-US', 'ko-KR'])('快捷卡片和设置显示恢复时间 %s', async locale => {
     vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
     mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, storageMode: 'safeStorage', apiOrigin: 'https://data.dtodo.cn' } })
     mocks.getSession.mockResolvedValue({ revision: 3, snapshot: null, trigger: null, analyzing: false, result: null, quotaResetAt: Date.now() + 60000 })
     const options = { plugins: [createI18n({ legacy: false, locale, messages })] }
-    const reset = locale === 'en-US' ? '00:00 UTC' : '08:00'
+    const reset = locale === 'en-US' ? '00:00 UTC' : locale === 'ko-KR' ? '한국 시간 09:00' : '08:00'
     wrapper = mount(LiveAdvisorPanel, { props: { compact: true, localAugments: LOCAL_AUGMENTS }, global: options })
     await flushPromises()
     expect(wrapper.text()).toContain(reset)

@@ -72,7 +72,7 @@ export function hasMeaningfulSlotText(text: unknown): boolean {
         return false
     }
 
-    const cjkCount = (normalized.match(/[\u4e00-\u9fff]/g) || []).length
+    const cjkCount = (normalized.match(/[\u4e00-\u9fff가-힣]/g) || []).length
     return cjkCount >= 2 || normalized.length >= 4
 }
 

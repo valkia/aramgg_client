@@ -102,6 +102,11 @@
     color: var(--lol-ivory);
   }
 
+  html:lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   body {
     @apply h-full m-0 p-0;
     background:

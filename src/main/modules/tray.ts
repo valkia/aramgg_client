@@ -2,6 +2,7 @@ import { app, Menu, nativeImage, Tray } from 'electron'
 import { existsSync } from 'fs'
 import path from 'path'
 import logger from './logger.ts'
+import store from './app-store.ts'
 import {
     getMainWindow,
     hideMainWindow,
@@ -11,7 +12,7 @@ import {
 
 let tray: Tray | null = null
 
-const TRAY_TOOLTIP = 'ARAMGG助手'
+let stopLocaleWatch: (() => void) | null = null
 
 function uniqueExistingPaths(paths: string[]) {
     const seen = new Set<string>()
@@ -72,23 +73,23 @@ function requestQuitConfirmation() {
     mainWindow.webContents.send('quit-confirm-requested')
 }
 
-function buildTrayMenu() {
+function buildTrayMenu(korean: boolean) {
     return Menu.buildFromTemplate([
         {
-            label: '打开主窗口',
+            label: korean ? '메인 창 열기' : '打开主窗口',
             click: () => {
                 showMainWindow()
             },
         },
         {
-            label: '隐藏主窗口',
+            label: korean ? '메인 창 숨기기' : '隐藏主窗口',
             click: () => {
                 hideMainWindow()
             },
         },
         { type: 'separator' },
         {
-            label: '退出',
+            label: korean ? '종료' : '退出',
             click: () => {
                 requestQuitConfirmation()
             },
@@ -102,8 +103,13 @@ export function createAppTray() {
     }
 
     tray = new Tray(createTrayIcon())
-    tray.setToolTip(TRAY_TOOLTIP)
-    tray.setContextMenu(buildTrayMenu())
+    const updateMenu = (locale: unknown) => {
+        const korean = locale === 'ko-KR'
+        tray?.setToolTip(korean ? 'ARAMGG 도우미' : 'ARAMGG助手')
+        tray?.setContextMenu(buildTrayMenu(korean))
+    }
+    updateMenu(store.get('app.locale'))
+    stopLocaleWatch = store.onDidChange('app.locale', updateMenu)
 
     tray.on('click', () => {
         toggleMainWindow()
@@ -122,6 +128,8 @@ export function createAppTray() {
 }
 
 export function destroyAppTray() {
+    stopLocaleWatch?.()
+    stopLocaleWatch = null
     if (!tray || tray.isDestroyed()) {
         tray = null
         return

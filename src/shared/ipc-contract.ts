@@ -24,7 +24,7 @@ export type AppStoreKey =
   | 'augments.showSidePanel'
   | 'postGameShare.autoShow'
 
-export type SupportedDataLocale = 'zh-CN' | 'zh-TW' | 'en-US'
+export type SupportedDataLocale = 'zh-CN' | 'zh-TW' | 'en-US' | 'ko-KR'
 
 export interface ChampionRankingEntry {
   championId: number

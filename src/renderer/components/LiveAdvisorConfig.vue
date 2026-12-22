@@ -134,6 +134,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
 import { ExternalLink, Eye, KeyRound, RefreshCw, ShieldCheck, Sparkles, Trash2, Zap } from 'lucide-vue-next'
 import type { LiveAdvisorErrorCode, LiveAdvisorKeyStatus, LiveAdvisorSessionUpdate } from '../../shared/live-advisor-types.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
@@ -274,7 +275,7 @@ async function runConnectionTest() {
 
 function openDeveloperPortal() {
   if (!hasElectronAPI()) return
-  const portalLocale = locale.value === 'en-US' ? 'en' : locale.value
+  const portalLocale = mapClientLocaleToApiLocale(locale.value)
   void electronAPI.shell.openExternal(`${status.value.apiOrigin}/developer.html?locale=${portalLocale}&source=client`)
 }
 

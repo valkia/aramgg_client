@@ -4,6 +4,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { koreanPatchRecords } from './patch-evidence-ko.mjs'
 
 const sourceRoot = process.argv[2]
 if (!sourceRoot || !path.isAbsolute(sourceRoot)) throw new Error('Pass the absolute ARAMGG repository path')
@@ -110,6 +111,7 @@ for (let minor = 15; minor <= 21; minor += 1) {
     }
     locales[locale] = records
   }
+  locales['ko-KR'] = koreanPatchRecords(locales['en-US'])
   patches[gamePatch] = { publicPatch, effectiveDate: source.effectiveDate, sourceUrl: source.url, locales }
 }
 // These mappings are an explicit imported registry, not a general 16.x -> 26.x rule.

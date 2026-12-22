@@ -285,13 +285,13 @@ export class HextechAramQueryService {
   private async resolveCurrentPlayer(locale: SupportedDataLocale) {
     const currentSummoner = await this.lcuService.getCurrentSummoner()
     if (!isRecord(currentSummoner) || !isValidPuuid(currentSummoner.puuid)) {
-      throw new Error('请先登录英雄联盟客户端')
+      throw new Error(locale === 'ko-KR' ? '먼저 리그 오브 레전드 클라이언트에 로그인하세요.' : '请先登录英雄联盟客户端')
     }
     const currentPuuid = currentSummoner.puuid
     let platformId = normalizePlatformId(currentSummoner.platformId ?? currentSummoner.currentPlatformId)
     if (!platformId) platformId = getBootstrapPlatformId(await this.lcuService.getCurrentSummonerMatchHistory(0, 0))
     const accountKey = getMatchHistoryPlayerKey(platformId, currentPuuid)
-    if (!accountKey) throw new Error('无法识别当前账号所在区服')
+    if (!accountKey) throw new Error(locale === 'ko-KR' ? '현재 계정의 서버를 확인할 수 없습니다.' : '无法识别当前账号所在区服')
     return { currentSummoner, currentPuuid, context: { accountKey, platformId, locale } }
   }
 

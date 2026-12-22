@@ -102,7 +102,10 @@ describe('patch evidence and actual public history', () => {
     expect(archiveData.queueId).toBe(2400)
     expect(Object.keys(archiveData.upstream.hashes)).toHaveLength(181)
     for (const patch of Object.values(archiveData.patches)) {
-      expect(Object.keys(patch.locales).sort()).toEqual(['en-US', 'zh-CN', 'zh-TW'])
+      expect(Object.keys(patch.locales).sort()).toEqual(['en-US', 'ko-KR', 'zh-CN', 'zh-TW'])
+      expect(patch.locales['ko-KR'].map(({ kind, subjectId, lines }) => [kind, subjectId, lines.length]))
+        .toEqual(patch.locales['en-US'].map(({ kind, subjectId, lines }) => [kind, subjectId, lines.length]))
+      for (const record of patch.locales['ko-KR']) expect(record.lines.join(' ')).toMatch(/[가-힣]/)
       expect(patch.sourceUrl).toMatch(/^https:\/\/www\.leagueoflegends\.com\//)
       expect(patch.locales['en-US'].length).toBe(patch.locales['zh-CN'].length)
       expect(patch.locales['zh-TW'].length).toBe(patch.locales['zh-CN'].length)

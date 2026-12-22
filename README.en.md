@@ -8,7 +8,7 @@
   <a href="https://github.com/valkia/aramgg_client/releases/latest"><img src="https://img.shields.io/github/v/release/valkia/aramgg_client?style=flat-square&color=c8a96a&label=release" alt="Latest release" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-111923?style=flat-square&logo=windows11&logoColor=f4ecdc" alt="Windows x64" />
   <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20silicon-111923?style=flat-square&logo=apple&logoColor=f4ecdc" alt="macOS 14 or later on Apple silicon" />
-  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW-c29c6d?style=flat-square" alt="Simplified Chinese, English, and Traditional Chinese" />
+  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW%20%7C%20ko--KR-c29c6d?style=flat-square" alt="Simplified Chinese, English, Traditional Chinese, and Korean" />
 </p>
 
 <p align="center">
@@ -64,7 +64,9 @@ In **Settings**, you can toggle the top overlay and side panel separately. Enabl
 
 **Why can the top-ranked Augment have a lower win rate than the runner-up?** The default ranking and win rate use different samples. An Augment may already have a rank in China while ARAMGG still has too few games to show a win rate for that champion.
 
-ARAMGG loads bundled or cached data first, then downloads and verifies updates in the background. Check **Settings → Data version** for the active dataset. The interface and data switch together between English, Simplified Chinese, and Traditional Chinese.
+ARAMGG loads bundled or cached data first, then downloads and verifies updates in the background. Check **Settings → Data version** for the active dataset. The interface and data switch together between English, Simplified Chinese, Traditional Chinese, and Korean. New installations default to Korean when it is the first system language. Existing preferences are preserved.
+
+OCR follows the game language reported by the LCU, falling back to the selected app language. The bundled [Korean PP-OCRv5 model](./resources/paddleocr/rec-ko/README.md) reads each title in place for both three and four cards.
 
 **Match history uploads** work independently of your API key. When the server enables collection, the official Windows build uploads eligible completed matches to ARAMGG. These records can include participants’ PUUIDs and Riot IDs. See the [match history upload specification](./docs/MATCH_HISTORY_UPLOAD_API.md).
 
@@ -96,7 +98,7 @@ npm run prepare:client-data
 npm run dev
 ```
 
-`prepare:client-data` downloads and verifies all three client locales. Run these checks before submitting changes.
+`prepare:client-data` downloads and verifies all four client locales. Deploy the Korean client config and data shards on the data service before packaging the first Korean release. Run these checks before submitting changes.
 
 ```bash
 npm run test:unit
@@ -117,7 +119,7 @@ The app uses Electron, Vue 3, electron-vite, TypeScript, and PaddleOCR. The main
 <details>
 <summary><strong>Release and quality checks for maintainers</strong></summary>
 
-The [release workflow](./.github/workflows/release-windows.yml) runs lint, type checks, and unit tests on Windows and Apple silicon Macs. It packages each app, verifies all three datasets, and checks that the packaged app starts. The Mac job also runs an OCR fixture. Only the official Windows build receives the production match history upload configuration.
+The [release workflow](./.github/workflows/release-windows.yml) runs lint, type checks, and unit tests on Windows and Apple silicon Macs. It packages each app, verifies all four datasets, and checks that the packaged app starts. The Mac job also runs an OCR fixture. Only the official Windows build receives the production match history upload configuration.
 
 Run one of `npm run release:patch`, `npm run release:minor`, or `npm run release:major` to create the version commit and annotated tag, then run `npm run release:push`. Once checks pass, the workflow publishes the GitHub release and marks it as Latest.
 

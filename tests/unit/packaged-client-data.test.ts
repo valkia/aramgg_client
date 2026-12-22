@@ -15,7 +15,7 @@ it('accepts manifest-sized packages and rejects missing, damaged or incomplete s
   const shard = JSON.stringify({ dataVersion: version, shardId: 0, champions: { 103: { id: 103 } } })
   const hash = 'sha256-' + createHash('sha256').update(shard).digest('hex')
   try {
-    for (const locale of ['zh-CN', 'en-US', 'zh-TW']) {
+    for (const locale of ['zh-CN', 'en-US', 'zh-TW', 'ko-KR']) {
       const prefix = locale === 'zh-CN' ? '' : locale
       const dir = path.join(root, 'versions', prefix, version)
       const meta = { dataVersion: version, locale }

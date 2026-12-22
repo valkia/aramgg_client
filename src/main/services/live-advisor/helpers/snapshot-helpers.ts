@@ -15,7 +15,7 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value))
 
 export const normalizeToken = (value: unknown): string =>
-  String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '')
+  String(value ?? '').normalize('NFC').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff가-힣]+/g, '')
 
 export function extractRawChampionToken(rawChampionName: unknown): string {
   const parts = String(rawChampionName ?? '').trim().split('_')

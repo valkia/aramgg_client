@@ -8,6 +8,7 @@ import {
   translate,
 } from '../../src/renderer/i18n/index.ts'
 import { messages } from '../../src/renderer/i18n/messages.ts'
+import { mapClientLocaleToApiLocale } from '../../src/shared/api-locale.ts'
 import {
   formatAugmentWinRate,
   formatDataSource,
@@ -30,9 +31,12 @@ afterEach(() => {
 
 describe('renderer i18n', () => {
   it('keeps the locale contract aligned with client data locales', () => {
-    expect(SUPPORTED_APP_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW'])
+    expect(SUPPORTED_APP_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR'])
     expect(normalizeAppLocale('en-GB')).toBe('en-US')
     expect(normalizeAppLocale('zh-Hant')).toBe('zh-TW')
+    expect(normalizeAppLocale('ko_KR')).toBe('ko-KR')
+    expect(normalizeAppLocale('ko')).toBe('ko-KR')
+    expect(SUPPORTED_APP_LOCALES.map(mapClientLocaleToApiLocale)).toEqual(['zh-CN', 'en', 'zh-TW', 'ko'])
     expect(normalizeAppLocale('unsupported')).toBe(DEFAULT_APP_LOCALE)
   })
 
@@ -41,6 +45,14 @@ describe('renderer i18n', () => {
 
     expect(collectLeafKeys(messages['en-US'])).toEqual(expectedKeys)
     expect(collectLeafKeys(messages['zh-TW'])).toEqual(expectedKeys)
+    expect(collectLeafKeys(messages['ko-KR'])).toEqual(expectedKeys)
+    for (const key of expectedKeys) {
+      const leaf = (tree: unknown) => key.split('.').reduce((node: any, part) => node[part], tree)
+      const korean = String(leaf(messages['ko-KR']))
+      expect(korean.trim(), key).not.toBe('')
+      const placeholders = (text: string) => (text.match(/\{[^}]+\}/g) ?? []).sort()
+      expect(placeholders(korean), key).toEqual(placeholders(String(leaf(messages['en-US']))))
+    }
   })
 
   it('switches interface text and data-derived labels together', () => {
@@ -48,6 +60,7 @@ describe('renderer i18n', () => {
       zh_CN: '中文说明',
       en_US: 'English description',
       zh_TW: '繁體說明',
+      ko_KR: '한국어 설명',
     }
 
     setAppLocale('en-US')
@@ -61,6 +74,13 @@ describe('renderer i18n', () => {
     expect(formatAugmentWinRate(null)).toBe('場次不足')
     expect(formatDataSource('remote')).toBe('遠端資料')
     expect(getLocalizedText(localizedValue)).toBe('繁體說明')
+
+    setAppLocale('ko-KR')
+    expect(translate('display.appLanguage')).toBe('화면 및 데이터 언어')
+    expect(formatAugmentWinRate(null)).toBe('표본 부족')
+    expect(formatDataSource('remote')).toBe('원격 데이터')
+    expect(getLocalizedText(localizedValue)).toBe('한국어 설명')
+    expect(getLocalizedText({ ko_kr: '장화', zh_CN: '鞋子' })).toBe('장화')
   })
 
   it('does not keep locale loading blocked on the remote version refresh', async () => {

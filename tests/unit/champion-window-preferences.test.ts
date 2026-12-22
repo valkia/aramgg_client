@@ -52,7 +52,7 @@ vi.mock('electron', async () => {
   }
   return {
     BrowserWindow: Window,
-    app: { isPackaged: false, getAppPath: () => '/tmp/isolated-champion-window-test' },
+    app: { isPackaged: false, getAppPath: () => '/tmp/isolated-champion-window-test', getPreferredSystemLanguages: () => ['ko-KR'] },
     screen: {
       getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
       getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
@@ -73,7 +73,7 @@ vi.mock('../../src/main/security/trusted-ipc.ts', () => ({ trustedIpcMain: {
   handle: (channel: string, handler: (...args: any[]) => any) => mocks.handlers.set(channel, handler),
 } }))
 vi.mock('../../src/main/data-loader.ts', () => ({
-  DEFAULT_DATA_LOCALE: 'zh-CN', SUPPORTED_DATA_LOCALES: ['zh-CN', 'en-US', 'zh-TW'],
+  DEFAULT_DATA_LOCALE: 'zh-CN', SUPPORTED_DATA_LOCALES: ['zh-CN', 'en-US', 'zh-TW', 'ko-KR'],
   getDataLocale: () => 'zh-CN', normalizeDataLocale: (locale: string) => locale,
   prepareDataLocale: async (locale: string) => ({ locale }), setDataLocale: vi.fn(),
 }))
@@ -97,6 +97,13 @@ async function setup() {
 const macLevel = (onTop: boolean) => process.platform === 'darwin' ? [onTop ? 1 : 0] : []
 
 describe('champion window preferences', () => {
+  it.each([undefined, 'zh-CN', 'zh-TW', 'en-US', 'ko-KR'])('韩语系统仅在首次启动时自动选择韩语，保留已有偏好 %s', async stored => {
+    if (stored) mocks.store.set('app.locale', stored)
+    await setup()
+    await mocks.handlers.get('locale-get')!()
+    expect(mocks.store.get('app.locale')).toBe(stored ?? 'ko-KR')
+  })
+
   it('自动建议整窗透传，光标经过原速查标题位置也不拦截输入', async () => {
     vi.useFakeTimers()
     const { manager, popup } = await setup()

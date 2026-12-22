@@ -1,4 +1,5 @@
 import axios, { type AxiosProxyConfig, type AxiosRequestConfig } from 'axios'
+import { mapClientLocaleToApiLocale } from '../../../shared/api-locale.ts'
 import { resolveTrustedClientDataUrl } from '../../../shared/client-data-security.ts'
 import type { SupportedDataLocale } from '../../../shared/ipc-contract.ts'
 import type {
@@ -13,11 +14,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 45_000
 type AdvisorTransport = NonNullable<LiveAdvisorAnalyzeResult['transport']>
 
-export function mapClientLocaleToApiLocale(locale: SupportedDataLocale): 'zh-CN' | 'zh-TW' | 'en' {
-  if (locale === 'zh-TW') return 'zh-TW'
-  if (locale === 'en-US') return 'en'
-  return 'zh-CN'
-}
+export { mapClientLocaleToApiLocale }
 
 function parseIntHeader(headers: Headers, name: string): number | null {
   const raw = headers.get(name)

@@ -15,6 +15,10 @@ const originalUserProfile = process.env.USERPROFILE
 const originalOcrLocale = process.env.ARAMGG_OCR_LOCALE
 let testRoot = null
 let shutdownImageAnalyzer = null
+const koreanSamples = [
+    { file: 'pbe-three-cards.jpg', expectedIds: [1097, 3134, 1170], expectedNames: ['사악한 정신', '고독한 전사', '조준경 부착'] },
+    { file: 'pbe-four-cards.jpg', expectedIds: [1319, 1056, 1181, 2009], expectedNames: ['불사르기 업그레이드', '정신 변환', '강타자', '광신자'] },
+]
 
 async function writeJson(filePath, payload) {
     await fs.mkdir(path.dirname(filePath), { recursive: true })
@@ -36,7 +40,7 @@ async function seedFixtureData(manifest) {
         ]))
     ).values()]
 
-    for (const locale of ['zh-CN', 'en-US', 'zh-TW']) {
+    for (const locale of ['zh-CN', 'en-US', 'zh-TW', 'ko-KR']) {
         const pointerName = locale === 'zh-CN' ? 'current.json' : `current.${locale}.json`
         const versionDir = locale === 'zh-CN'
             ? path.join(dataRoot, 'versions', dataVersion)
@@ -52,7 +56,13 @@ async function seedFixtureData(manifest) {
             dataVersion,
             files: [{ path: 'augments.json' }],
         })
-        await writeJson(path.join(versionDir, 'augments.json'), { augments })
+        const koreanAugments = koreanSamples.flatMap(sample => sample.expectedIds.map((id, index) => ({
+            id, name: sample.expectedNames[index], rarity: 'kGold', iconPath: '',
+        })))
+        koreanAugments.push({ id: 1318, name: '존야 업그레이드', rarity: 'kGold', iconPath: '' })
+        await writeJson(path.join(versionDir, 'augments.json'), {
+            augments: locale === 'ko-KR' ? koreanAugments : augments,
+        })
     }
 }
 
@@ -78,7 +88,7 @@ async function assertFixtureResult(analyzeScreenshot, input, sample, variant) {
     assert.equal(
         result.analysis.cardCount,
         sample.expectedCardCount,
-        `${sample.file} (${variant}): cardCount should match fixture expectation`
+        `${sample.file} (${variant}): card count mismatch ${JSON.stringify(result.analysis.slotDiagnostics)}`
     )
     assert.deepEqual(
         idsOf(result.analysis.augments),
@@ -148,6 +158,37 @@ async function main() {
     const analyzeScreenshot = imageAnalyzer.analyzeScreenshot
     const analyzeScreenshotGate = imageAnalyzer.analyzeScreenshotGate
     shutdownImageAnalyzer = imageAnalyzer.shutdownImageAnalyzer
+
+    // Pre-rendered Korean titles keep this test independent of installed system fonts.
+    process.env.ARAMGG_OCR_LOCALE = 'ko_KR'
+    for (const sample of koreanSamples) {
+        const count = sample.expectedIds.length
+        const expected = { ...sample, expectedSlotCount: count, expectedCardCount: count }
+        const frame = await sharp(path.join(fixturesDir, sample.file)).resize(1920, 1080, { fit: 'fill' })
+            .composite([{ input: path.join(fixturesDir, `ko-${count}-titles.png`), top: 405, left: 0 }])
+            .png().toBuffer()
+        await assertFixtureResult(analyzeScreenshot, frame, expected, 'ko-1080p')
+        const dimmedTitles = await sharp(frame).extract({ top: 405, left: 0, width: 1920, height: 56 })
+            .modulate({ brightness: 0.72 }).png().toBuffer()
+        const dimmedFrame = await sharp(frame).composite([{ input: dimmedTitles, top: 405, left: 0 }]).png().toBuffer()
+        const dimmed = await sharp(dimmedFrame).resize(640, 360).png().toBuffer()
+        await assertGateResult(analyzeScreenshotGate, dimmed, expected, 'ko-dimmed-640x360')
+        await assertFixtureResult(analyzeScreenshot, await sharp(frame).resize(1024, 576).png().toBuffer(), expected, 'ko-1024x576')
+        const covered = await sharp(frame).composite([{
+            input: { create: { width: 312, height: 56, channels: 3, background: '#04151b' } },
+            top: 405, left: count === 4 ? 612 : 804,
+        }]).png().toBuffer()
+        await assertFixtureResult(analyzeScreenshot, covered, {
+            ...expected, expectedCardCount: count - 1,
+            expectedIds: sample.expectedIds.filter((_, i) => i !== 1),
+            expectedNames: sample.expectedNames.filter((_, i) => i !== 1),
+            expectedDetectedSlots: count === 4 ? [0, 2, 3] : [0, 2],
+        }, 'ko-covered')
+    }
+    assert.deepEqual(await imageAnalyzer.matchAugmentDatabase('존어 업그레이드'), [])
+    assert.deepEqual(idsOf(await imageAnalyzer.matchAugmentDatabase('존야업그레이드')), [1318])
+    process.env.ARAMGG_OCR_LOCALE = 'zh-CN'
+    assert.deepEqual(await imageAnalyzer.matchAugmentDatabase('존야 업그레이드'), [])
 
     for (const sample of manifest) {
         const imagePath = path.join(fixturesDir, sample.file)

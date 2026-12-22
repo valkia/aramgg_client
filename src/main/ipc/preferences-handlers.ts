@@ -1,3 +1,4 @@
+import { app } from 'electron'
 import type { AppStoreKey, SupportedDataLocale } from '../../shared/ipc-contract.ts'
 import {
   DEFAULT_DATA_LOCALE,
@@ -36,7 +37,8 @@ function assertRendererStoreKey(key: unknown): asserts key is AppStoreKey {
 
 export function registerPreferencesIpcHandlers(): void {
   const storedLocale = store.get(APP_LOCALE_KEY)
-  const startupLocale = normalizeDataLocale(storedLocale || DEFAULT_DATA_LOCALE)
+  const firstRunKorean = !storedLocale && normalizeDataLocale(app.getPreferredSystemLanguages()[0]) === 'ko-KR'
+  const startupLocale = normalizeDataLocale(storedLocale || (firstRunKorean ? 'ko-KR' : DEFAULT_DATA_LOCALE))
   setDataLocale(DEFAULT_DATA_LOCALE)
 
   const startupDataLocalePromise = prepareDataLocale(startupLocale)

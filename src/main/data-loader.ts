@@ -11,7 +11,7 @@ import {
 import { rankAugmentRecommendations } from '../shared/augment-ranking.ts'
 import { mapChampionRankings } from './services/champion-rankings.ts'
 import { buildChampionPatchEvidence } from './services/patch-evidence.ts'
-import type { ChampionRankings } from '../shared/ipc-contract.ts'
+import type { ChampionRankings, SupportedDataLocale } from '../shared/ipc-contract.ts'
 
 declare const fetch: any
 
@@ -26,8 +26,6 @@ type JsonDocument = {
   data: any
   sourceText: string
 }
-
-type SupportedDataLocale = 'zh-CN' | 'en-US' | 'zh-TW'
 
 export type MatchHistoryUploadConfig = {
   enabled?: boolean
@@ -119,6 +117,7 @@ export const SUPPORTED_DATA_LOCALES: Array<{
   { code: 'zh-CN', label: 'Simplified Chinese', nativeLabel: '简体中文' },
   { code: 'en-US', label: 'English', nativeLabel: 'English' },
   { code: 'zh-TW', label: 'Traditional Chinese', nativeLabel: '繁體中文' },
+  { code: 'ko-KR', label: 'Korean', nativeLabel: '한국어' },
 ]
 
 const CONFIG_TTL_MS = 5 * 60 * 1000
@@ -177,6 +176,8 @@ const localeAliases = new Map<string, SupportedDataLocale>([
   ['zh-hk', 'zh-TW'],
   ['zh-mo', 'zh-TW'],
   ['tw', 'zh-TW'],
+  ['ko', 'ko-KR'],
+  ['ko-kr', 'ko-KR'],
 ])
 
 export function tryNormalizeDataLocale(value: unknown): SupportedDataLocale | null {
@@ -2226,7 +2227,7 @@ export function mapChampionBuilds(detail: any, championId: string | number): any
   }
 }
 
-function mapPublicItem(item: any): any {
+function mapPublicItem(item: any, locale: SupportedDataLocale): any {
   return {
     ...item,
     id: item.id,
@@ -2234,11 +2235,13 @@ function mapPublicItem(item: any): any {
       zh_cn: item.name,
       zh_CN: item.name,
       en_us: item.name,
+      ...(locale === 'ko-KR' ? { ko_kr: item.name } : {}),
     },
     description: {
       zh_cn: item.description || '',
       zh_CN: item.description || '',
       en_us: item.description || '',
+      ...(locale === 'ko-KR' ? { ko_kr: item.description || '' } : {}),
     },
     iconPath: item.iconUrl || null,
     iconUrl: item.iconUrl || null,
@@ -2543,8 +2546,9 @@ export async function loadChampionBuild(
 export async function loadItems(
   requestedLocale: SupportedDataLocale = activeDataLocale
 ): Promise<any[]> {
-  const itemsPayload = await loadItemsPayload(normalizeDataLocale(requestedLocale))
-  return extractList(itemsPayload, 'items').map(mapPublicItem)
+  const locale = normalizeDataLocale(requestedLocale)
+  const itemsPayload = await loadItemsPayload(locale)
+  return extractList(itemsPayload, 'items').map(item => mapPublicItem(item, locale))
 }
 
 export async function loadChampionRoster(

@@ -11,6 +11,9 @@ export function normalizeAppLocale(locale: unknown): AppLocale {
   }
 
   const lower = value.toLowerCase()
+  if (lower === 'ko' || lower === 'ko-kr' || lower === 'ko_kr') {
+    return 'ko-KR'
+  }
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') {
     return 'zh-TW'
   }

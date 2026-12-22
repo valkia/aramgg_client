@@ -75,6 +75,7 @@ describe('multi-locale client-data bundle preparation', () => {
       ['zh-CN', '16.13.3-zh'],
       ['en-US', '16.13.3-en'],
       ['zh-TW', '16.13.3-tw'],
+      ['ko-KR', '16.13.3-ko'],
     ])
     const bodies = new Map<string, string>()
 
@@ -123,6 +124,7 @@ describe('multi-locale client-data bundle preparation', () => {
     const output = log.mock.calls.flat().join('\n')
     expect(output).toContain('[client-data] [en-US] progress')
     expect(output).toContain('[client-data] [zh-TW] progress 6/6 (100.0%)')
+    expect(output).toContain('[client-data] [ko-KR] progress 6/6 (100.0%)')
     expect(output).toContain('reason=downloaded')
   })
 

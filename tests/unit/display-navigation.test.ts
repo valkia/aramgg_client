@@ -71,6 +71,7 @@ describe('main window sections', () => {
     ['zh-CN', '主页', '战绩', '英雄榜', '设置'],
     ['en-US', 'Home', 'History', 'Rankings', 'Settings'],
     ['zh-TW', '首頁', '戰績', '英雄榜', '設定'],
+    ['ko-KR', '홈', '전적', '순위', '설정'],
   ] as const)('opens the first home tab with the existing running status in %s', async (locale, home, history, champions, settings) => {
     i18n.global.locale.value = locale
     const view = render()

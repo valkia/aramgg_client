@@ -217,6 +217,7 @@ async function logPreparedClientData() {
     ['zh-CN', 'current.json'],
     ['en-US', 'current.en-US.json'],
     ['zh-TW', 'current.zh-TW.json'],
+    ['ko-KR', 'current.ko-KR.json'],
   ]
 
   for (const [locale, fileName] of localePointers) {

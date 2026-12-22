@@ -9,6 +9,7 @@ const locales = [
   ['zh-CN', 'current.json', 'versions'],
   ['en-US', 'current.en-US.json', 'versions/en-US'],
   ['zh-TW', 'current.zh-TW.json', 'versions/zh-TW'],
+  ['ko-KR', 'current.ko-KR.json', 'versions/ko-KR'],
 ]
 const requiredFiles = [
   'manifest.json', 'augments.json', 'champions.json', 'items.json', 'champion-shards/index.json',

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import axios from 'axios'
+import { buildChampionLookup, resolveChampionEntry, collectPlayerIdentityTokens } from '../../src/main/services/live-advisor/helpers/snapshot-helpers.ts'
 import {
   LiveAdvisorApiKeyStore,
   maskApiKey,
@@ -122,6 +123,13 @@ describe('LiveAdvisorApiKeyStore', () => {
 })
 
 describe('buildSnapshotFromLiveClientData', () => {
+  it('matches Korean champion and player names without collapsing distinct Hangul prefixes', () => {
+    const roster = buildChampionLookup([{ championId: 4, nameCN: '트위스티드 페이트' }])
+    expect(resolveChampionEntry({ championName: '트위스티드페이트' }, roster)?.championId).toBe(4)
+    expect(collectPlayerIdentityTokens({ summonerName: '아리1' })).toContain('아리1')
+    expect(collectPlayerIdentityTokens({ summonerName: '가렌1' })).not.toContain('아리1')
+  })
+
   it('extracts anonymous champion/item/gold/augment payload and strips player identifiers', () => {
     const allGameData = {
       activePlayer: {
@@ -325,6 +333,7 @@ describe('advisor-client', () => {
     expect(mapClientLocaleToApiLocale('zh-CN')).toBe('zh-CN')
     expect(mapClientLocaleToApiLocale('zh-TW')).toBe('zh-TW')
     expect(mapClientLocaleToApiLocale('en-US')).toBe('en')
+    expect(mapClientLocaleToApiLocale('ko-KR')).toBe('ko')
 
     const headers = new Headers({
       'x-credits-cost': '2',

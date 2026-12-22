@@ -19,6 +19,7 @@ export function getLocalizedText(value: unknown): string {
     'zh-CN': ['zh_CN', 'zh_cn', 'zh-CN'],
     'en-US': ['en_US', 'en_us', 'en-US'],
     'zh-TW': ['zh_TW', 'zh_tw', 'zh-TW', 'zh_Hant'],
+    'ko-KR': ['ko_KR', 'ko_kr', 'ko-KR', 'ko'],
   }[i18n.global.locale.value] || []
   const fallbackKeys = ['zh_CN', 'zh_cn', 'en_US', 'en_us']
   const text = [...localeKeys, ...fallbackKeys]

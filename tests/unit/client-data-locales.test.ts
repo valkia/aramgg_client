@@ -137,7 +137,7 @@ describe('packaged client data locale layout', () => {
       'utf8'
     )
 
-    expect(SUPPORTED_CLIENT_DATA_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW'])
+    expect(SUPPORTED_CLIENT_DATA_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR'])
     for (const locale of SUPPORTED_CLIENT_DATA_LOCALES) {
       expect(source).toContain(`code: '${locale}'`)
     }
@@ -147,6 +147,8 @@ describe('packaged client data locale layout', () => {
     expect(getLocalePointerFileName('zh-CN')).toBe('current.json')
     expect(getLocalePointerFileName('en-US')).toBe('current.en-US.json')
     expect(getLocalePointerFileName('zh-TW')).toBe('current.zh-TW.json')
+    expect(getLocalePointerFileName('ko-KR')).toBe('current.ko-KR.json')
+    expect(getLocaleVersionRelativePath('ko-KR', '16.13.3')).toBe(path.join('versions', 'ko-KR', '16.13.3'))
     expect(getLocaleVersionRelativePath('zh-CN', '16.13.3')).toBe(
       path.join('versions', '16.13.3')
     )
@@ -160,6 +162,7 @@ describe('packaged client data locale layout', () => {
     expect(shouldPruneVersionDirectory('zh-CN', '16.13.3', '16.13.3')).toBe(false)
     expect(shouldPruneVersionDirectory('zh-CN', 'en-US', '16.13.3')).toBe(false)
     expect(shouldPruneVersionDirectory('zh-CN', 'zh-TW', '16.13.3')).toBe(false)
+    expect(shouldPruneVersionDirectory('zh-CN', 'ko-KR', '16.13.3')).toBe(false)
     expect(shouldPruneVersionDirectory('en-US', '16.12.1', '16.13.3')).toBe(true)
   })
 })
@@ -187,7 +190,20 @@ describe('runtime client data locale validation', () => {
     tempRoot = ''
   })
 
-  it('does not label an undeclared config response as the requested non-default locale', async () => {
+  it('recognizes Korean aliases and reads the matching local OCR data without changing the interface', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await seedOcrLocale('ko-KR', '16.24.3', '거인의 결의')
+    const { getDataLocale, tryNormalizeDataLocale, loadAugmentBaseForOcrLocale } = await import('../../src/main/data-loader.ts')
+    for (const input of ['ko_KR', 'ko', 'ko-KR']) expect(tryNormalizeDataLocale(input)).toBe('ko-KR')
+    expect(await loadAugmentBaseForOcrLocale('ko_KR')).toMatchObject({
+      locale: 'ko-KR', augments: [{ name: '거인의 결의' }],
+    })
+    expect(getDataLocale()).toBe('zh-CN')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['en-US', 'ko-KR'] as const)('does not label an undeclared config response as %s', async (locale) => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
       dataVersion: '16.13.3',
       manifest: '/api/client/v1/data/16.13.3/manifest.json',
@@ -195,7 +211,7 @@ describe('runtime client data locale validation', () => {
 
     const { loadDataApiConfig, clearCache } = await import('../../src/main/data-loader.ts')
     try {
-      const config = await loadDataApiConfig({ locale: 'en-US' })
+      const config = await loadDataApiConfig({ locale })
       expect(config.locale).toBe('zh-CN')
     } finally {
       clearCache()

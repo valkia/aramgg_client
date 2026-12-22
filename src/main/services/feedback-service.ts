@@ -4,6 +4,7 @@ import type {
   FeedbackSubmissionResult,
   SupportedDataLocale,
 } from '../../shared/ipc-contract.ts'
+import { API_LOCALES } from '../../shared/api-locale.ts'
 import {
   collectRecentFeedbackLogs,
   type FeedbackLogsArchive,
@@ -17,11 +18,6 @@ const REQUEST_TIMEOUT_MS = 15_000
 const ALLOWED_CATEGORIES = new Set<FeedbackCategory>([
   'suggestion', 'question', 'bug', 'other',
 ])
-const REMOTE_LOCALES: Record<SupportedDataLocale, string> = {
-  'zh-CN': 'zh-CN',
-  'zh-TW': 'zh-TW',
-  'en-US': 'en',
-}
 
 type FeedbackFetch = (
   input: string,
@@ -48,7 +44,7 @@ export function validateFeedbackSubmission(value: unknown): FeedbackSubmissionPa
     throw new Error('Feedback message length is invalid')
   }
   if (contact.length > MAX_CONTACT_LENGTH) throw new Error('Feedback contact is too long')
-  if (typeof locale !== 'string' || !(locale in REMOTE_LOCALES)) {
+  if (typeof locale !== 'string' || !Object.hasOwn(API_LOCALES, locale)) {
     throw new Error('Feedback locale is invalid')
   }
 
@@ -85,7 +81,7 @@ export async function submitFeedback(
   form.set('category', payload.category)
   form.set('message', payload.message)
   form.set('contact', payload.contact ?? '')
-  form.set('locale', REMOTE_LOCALES[payload.locale])
+  form.set('locale', API_LOCALES[payload.locale])
   form.set('pagePath', '/client')
   form.set('logs', toBlob(logs.data, 'application/gzip'), 'client-logs.txt.gz')
 

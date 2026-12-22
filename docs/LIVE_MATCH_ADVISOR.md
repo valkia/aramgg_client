@@ -66,7 +66,7 @@
 | 渲染层配置 | `src/renderer/components/LiveAdvisorConfig.vue` | 主窗口个人 API Key 配置、打开控制台领 Key、一键连通测试 |
 | 渲染层局内 | `src/renderer/components/LiveAdvisorPanel.vue` + `live-advisor/LiveAdvisorResult.vue` | 英雄详情窗「实时决策」Tab 面板（窄侧边栏保持原 2 Tab） |
 | 渲染层赛后 | `src/renderer/components/LiveAdvisorRecap.vue` | 主窗口「最近一局复盘」 |
-| 渲染层多语言 | `src/renderer/i18n/live-advisor.ts` | 完整的 `zh-CN`、`en-US`、`zh-TW` 三语词条 |
+| 渲染层多语言 | `src/renderer/i18n/live-advisor.ts` | `zh-CN`、`en-US`、`zh-TW`、`ko-KR` 四语词条 |
 | 单元测试 | `tests/unit/live-advisor.test.ts` + `live-advisor-diagnostics.test.ts` | Key 存储、脱敏快照提取、未识别英雄诊断、日志脱敏与 HTTP 契约单测 |
 
 ---

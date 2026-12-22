@@ -31,6 +31,7 @@ import {
 } from './data-loader.ts'
 import logger from './modules/logger.ts'
 import { ensureOnnxruntimeNativeDllPath } from './modules/onnxruntime-native-path.ts'
+import { createKoreanTitleRecognizer } from './korean-augment-ocr.ts'
 import { discoverLcuAuthFromProcess } from './services/lcu/process-auth-discovery.ts'
 import { detectAugmentCardLayout } from './augment-card-frame.ts'
 import { getAugmentCardGeometry, LEGACY_THREE_CARD_LAYOUT } from './augment-card-layout.ts'
@@ -298,7 +299,8 @@ function mergeAugmentBaseRecord(database, augment, locale) {
     }
 
     record.localizedNames[locale] = name
-    if (!record.ocrNames.some(entry => entry.normalizedName === normalizedName)) {
+    if (!record.ocrNames.some(entry => entry.normalizedName === normalizedName
+        && (entry.locale === 'ko-KR') === (locale === 'ko-KR'))) {
         record.ocrNames.push({
             locale,
             name,
@@ -418,6 +420,8 @@ async function initAugmentDatabase(preferredLocale = null) {
 
 let paddleOcrService = null
 let paddleOcrServicePromise = null
+let koreanRecognizerPromise = null
+let koreanRetryAfter = 0
 let paddleOcrDisabled = false
 let paddleOcrUnavailableLogged = false
 let paddleOcrReadyLogged = false
@@ -520,17 +524,18 @@ function getPaddleOcrResourceDirs() {
     return [...new Set(dirs)]
 }
 
-function getPaddleOcrModelPaths() {
+function getPaddleOcrModelPaths(korean = false) {
     if (process.env.ARAMGG_DISABLE_PADDLEOCR === '1') {
         return null
     }
 
     for (const runtimeDir of getPaddleOcrResourceDirs()) {
         const detModelPath = path.join(runtimeDir, 'det', 'inference.onnx')
-        const recModelPath = path.join(runtimeDir, 'rec', 'inference.onnx')
-        const recConfigPath = path.join(runtimeDir, 'rec', 'inference.yml')
+        const recDir = path.join(runtimeDir, korean ? 'rec-ko' : 'rec')
+        const recModelPath = path.join(recDir, 'inference.onnx')
+        const recConfigPath = path.join(recDir, 'inference.yml')
 
-        if (existsSync(detModelPath) && existsSync(recModelPath) && existsSync(recConfigPath)) {
+        if ((korean || existsSync(detModelPath)) && existsSync(recModelPath) && existsSync(recConfigPath)) {
             return {
                 runtimeDir,
                 detModelPath,
@@ -618,8 +623,29 @@ async function getPaddleOcrService() {
     return await paddleOcrServicePromise
 }
 
-async function warmupPaddleOcrService() {
-    return Boolean(await getPaddleOcrService())
+async function getKoreanRecognizer() {
+    if (Date.now() < koreanRetryAfter) return null
+    if (!koreanRecognizerPromise) {
+        koreanRecognizerPromise = (async () => {
+            const paths = getPaddleOcrModelPaths(true)
+            if (!paths) throw new Error('Korean PaddleOCR model files unavailable')
+            ensureOnnxruntimeNativeDllPath(logger)
+            const dictionary = readPaddleOcrCharacterDictionary(readFileSync(paths.recConfigPath, 'utf8'))
+            return createKoreanTitleRecognizer(paths.recModelPath, dictionary)
+        })().catch(error => {
+            koreanRecognizerPromise = null
+            koreanRetryAfter = Date.now() + 30000
+            logger.warn('Korean PaddleOCR initialization failed:', error.message)
+            return null
+        })
+    }
+    return koreanRecognizerPromise
+}
+
+async function resetKoreanRecognizer() {
+    const service = await koreanRecognizerPromise
+    koreanRecognizerPromise = null
+    await service?.destroy().catch(error => logger.debug('Korean PaddleOCR cleanup failed:', error.message))
 }
 
 async function resetPaddleOcrService() {
@@ -1392,7 +1418,7 @@ function extractPaddleOcrSlotTexts(items = [], rowBounds = []) {
         .trim())
 }
 
-async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, engine) {
+async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, engine, localeHint) {
     const augments = []
     const seenIds = new Set()
     const slotDiagnostics = []
@@ -1406,7 +1432,7 @@ async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupR
             continue
         }
 
-        const matches = await matchAugmentDatabase(rawText)
+        const matches = await matchAugmentDatabase(rawText, localeHint)
         const match = matches.find(augment => {
             const id = String(augment.id)
             return !seenIds.has(id)
@@ -1460,7 +1486,7 @@ export function isLikelyTitleSlotText(rawText, match) {
     return normalizedText.length <= normalizedName.length + OCR_TITLE_MAX_EXTRA_NORMALIZED_CHARS
 }
 
-async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout) {
+async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout, localeHint) {
     const startedAt = performance.now()
     const prepareStartedAt = performance.now()
     const prepared = await preparePaddleOcrStackedTitleRegion(imageBuffer, imageWidth, imageHeight, layout)
@@ -1469,22 +1495,26 @@ async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, 
     logger.debug(`PaddleOCR ordered title stack: x=${rect.left}, y=${rect.top}, width=${rect.width}, height=${rect.height}`)
 
     const ocrStartedAt = performance.now()
-    const items = await performPaddleOCR(prepared)
+    const korean = localeHint === 'ko-KR'
+    const items = korean
+        ? await enqueueOcr(async () => (await getKoreanRecognizer())?.recognize(prepared))
+        : await performPaddleOCR(prepared)
     const ocrMs = performance.now() - ocrStartedAt
     if (!items) {
         return null
     }
 
     const extractStartedAt = performance.now()
-    const slotTexts = extractPaddleOcrSlotTexts(items, rowBounds)
+    const slotTexts = korean ? items : extractPaddleOcrSlotTexts(items, rowBounds)
     const extractMs = performance.now() - extractStartedAt
 
     const matchStartedAt = performance.now()
-    const result = await buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, 'paddleocr')
+    const result = await buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, 'paddleocr', localeHint)
     const matchMs = performance.now() - matchStartedAt
     const totalMs = performance.now() - startedAt
 
     const logPayload = {
+        localeHint,
         totalMs: Number(totalMs.toFixed(1)),
         prepareMs: Number(prepareMs.toFixed(1)),
         ocrMs: Number(ocrMs.toFixed(1)),
@@ -1509,15 +1539,22 @@ async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, 
 }
 
 async function readStackedTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout) {
+    const localeHint = await resolveGameOcrLocaleHint() || getDataLocale()
     try {
-        const paddleResult = await readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout)
+        const paddleResult = await readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout, localeHint)
         if (paddleResult) {
             return paddleResult
         }
     } catch (error) {
-        paddleOcrDisabled = true
-        await resetPaddleOcrService()
-        logPaddleOcrUnavailable(error.message)
+        if (localeHint === 'ko-KR') {
+            koreanRetryAfter = Date.now() + 30000
+            await resetKoreanRecognizer()
+            logger.warn('Korean PaddleOCR recognition failed:', error.message)
+        } else {
+            paddleOcrDisabled = true
+            await resetPaddleOcrService()
+            logPaddleOcrUnavailable(error.message)
+        }
     }
 
     return {
@@ -1533,7 +1570,7 @@ async function readStackedTitleAugments(imageBuffer, groupRegion, imageWidth, im
     }
 }
 
-async function measureTitleRegionActivity(imageBuffer, region, imageWidth, imageHeight) {
+async function measureTitleRegionActivity(imageBuffer, region, imageWidth, imageHeight, korean) {
     const rect = clampRegion(region, imageWidth, imageHeight)
     const { data, info } = await sharpFromImage(imageBuffer)
         .extract(rect)
@@ -1557,7 +1594,8 @@ async function measureTitleRegionActivity(imageBuffer, region, imageWidth, image
         const b = data[offset + 2]
         const max = Math.max(r, g, b)
 
-        if (r > 180 && g > 180 && b > 170) {
+        // Downscaling thin Hangul strokes blends the lettering into the dark card.
+        if (korean ? (r > 115 && g > 115 && b > 95) : (r > 180 && g > 180 && b > 170)) {
             brightPixels++
         }
         if (max < 55) {
@@ -1572,9 +1610,10 @@ async function measureTitleRegionActivity(imageBuffer, region, imageWidth, image
 }
 
 async function getAugmentTitleActivity(imageBuffer, width, height, layout) {
+    const locale = tryNormalizeDataLocale(process.env.ARAMGG_OCR_LOCALE) || cachedGameOcrLocaleHint || getDataLocale()
     const titleRegions = createIndividualTitleRegions(width, height, layout)
     const samples = await Promise.all(
-        titleRegions.map(region => measureTitleRegionActivity(imageBuffer, region, width, height))
+        titleRegions.map(region => measureTitleRegionActivity(imageBuffer, region, width, height, locale === 'ko-KR'))
     )
     const strongTitleRegions = samples.filter(sample => sample.brightRatio >= OCR_TITLE_ACTIVE_BRIGHT_RATIO).length
     const weakCardRegions = samples.filter(sample =>
@@ -1730,10 +1769,12 @@ export const warmupImageAnalyzer = async () => {
     const startedAt = performance.now()
 
     try {
-        await Promise.all([
-            initAugmentDatabase(),
-            warmupPaddleOcrService(),
+        const locale = await resolveGameOcrLocaleHint() || getDataLocale()
+        const [, service] = await Promise.all([
+            initAugmentDatabase(locale),
+            locale === 'ko-KR' ? getKoreanRecognizer() : getPaddleOcrService(),
         ])
+        if (!service) return false
 
         logger.info('Image analyzer warmup completed', {
             durationMs: Number((performance.now() - startedAt).toFixed(1)),
@@ -2049,13 +2090,13 @@ export function prefilterAugmentMatchEntries(matchEntries, normalizedText) {
  * @param {string} recognizedText - OCR识别的文本
  * @returns {Array} 匹配的海克斯列表
  */
-export async function matchAugmentDatabase(recognizedText) {
+export async function matchAugmentDatabase(recognizedText, frameLocale) {
     if (!recognizedText || recognizedText.trim() === '') {
         logger.warn(`⚠️ matchAugmentDatabase: 输入文本为空或空白`)
         return []
     }
 
-    const localeHint = await resolveGameOcrLocaleHint()
+    const localeHint = frameLocale || await resolveGameOcrLocaleHint() || getDataLocale()
     // 确保当前游戏语言优先可用，其他语言不会阻塞本帧 OCR。
     const database = await initAugmentDatabase(localeHint)
     const databaseSize = Object.keys(database).length
@@ -2085,6 +2126,12 @@ export async function matchAugmentDatabase(recognizedText) {
     let matchedCount = 0
 
     for (const { augmentData, locale, matchName, normalizedName } of prefilteredEntries) {
+        if ((localeHint === 'ko-KR') !== (locale === 'ko-KR')) continue
+        if (locale === 'ko-KR' && normalizedName !== normalizedText) {
+            // Short titles and item upgrades share substrings with unrelated cards.
+            if (normalizedName.length <= 2 || normalizedText.includes('업그레이드')
+                || normalizedName.includes('업그레이드')) continue
+        }
 
         // 使用模糊匹配查找
         const match = fuzzyFind(normalizedText, normalizedName)
@@ -2392,7 +2439,11 @@ export const getConfidence = (analysisResult) => {
 }
 
 export const shutdownImageAnalyzer = async () => {
-    await resetPaddleOcrService()
+    await ocrQueue
+    await Promise.all([resetPaddleOcrService(), resetKoreanRecognizer()])
+    koreanRetryAfter = 0
+    cachedGameOcrLocaleHint = null
+    gameOcrLocaleHintExpiresAt = 0
     AUGMENT_DATABASE = null
     AUGMENT_MATCH_ENTRIES = null
     loadedAugmentLocales.clear()

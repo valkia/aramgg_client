@@ -1,3 +1,5 @@
+import { localizeKoreanChangelog } from './changelog-ko.ts'
+
 export type ChangelogEntry = {
   version: string
   date: string
@@ -479,7 +481,7 @@ export function normalizeChangelogEntries(source: unknown): ChangelogEntry[] {
   return []
 }
 
-export function getChangelogEntries(config: Record<string, any> = {}, clientConfig: Record<string, any> = {}): ChangelogEntry[] {
+export function getChangelogEntries(config: Record<string, any> = {}, clientConfig: Record<string, any> = {}, locale = config.locale): ChangelogEntry[] {
   const candidates = [
     clientConfig.changelog,
     clientConfig.releaseNotes,
@@ -496,9 +498,9 @@ export function getChangelogEntries(config: Record<string, any> = {}, clientConf
   for (const candidate of candidates) {
     const entries = normalizeChangelogEntries(candidate)
     if (entries.length > 0) {
-      return entries
+      return locale === 'ko-KR' ? localizeKoreanChangelog(entries) : entries
     }
   }
 
-  return LOCAL_CHANGELOG_ENTRIES
+  return locale === 'ko-KR' ? localizeKoreanChangelog(LOCAL_CHANGELOG_ENTRIES, true) : LOCAL_CHANGELOG_ENTRIES
 }

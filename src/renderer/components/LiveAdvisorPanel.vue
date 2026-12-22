@@ -71,6 +71,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
 import { ExternalLink, KeyRound } from 'lucide-vue-next'
 import {
   MAX_LIVE_ADVISOR_OWNED_AUGMENTS,
@@ -276,7 +277,7 @@ async function runAnalyze(useSampleMatch: boolean) {
 
 function openDeveloperPortal() {
   if (!hasElectronAPI()) return
-  const portalLocale = locale.value === 'en-US' ? 'en' : locale.value
+  const portalLocale = mapClientLocaleToApiLocale(locale.value)
   void electronAPI.shell.openExternal(`${keyStatus.value.apiOrigin}/developer.html?locale=${portalLocale}&source=client`)
 }
 

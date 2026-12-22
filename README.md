@@ -8,7 +8,7 @@
   <a href="https://github.com/valkia/aramgg_client/releases/latest"><img src="https://img.shields.io/github/v/release/valkia/aramgg_client?style=flat-square&color=c8a96a&label=release" alt="最新版本" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-111923?style=flat-square&logo=windows11&logoColor=f4ecdc" alt="Windows x64" />
   <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20silicon-111923?style=flat-square&logo=apple&logoColor=f4ecdc" alt="macOS 14 及以上，Apple 芯片" />
-  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW-c29c6d?style=flat-square" alt="支持简体中文、英文与繁体中文" />
+  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW%20%7C%20ko--KR-c29c6d?style=flat-square" alt="支持简体中文、英文、繁体中文和韩文" />
 </p>
 
 <p align="center">
@@ -64,7 +64,9 @@ Mac 版由 **ironieser** 贡献，采用临时签名，尚未通过 Apple 公证
 
 **为什么排第一的海克斯，胜率可能低于第二名？** 默认排名和胜率来自不同样本。同一个海克斯可能已有国服排名，但在 ARAMGG 收集的对局里还没达到展示胜率的最低场次，这时会显示「场次不足」。
 
-助手优先使用内置或已缓存的数据，在后台下载并校验更新。可在「设置 → 数据版本」核对当前版本。切换简体中文、繁体中文或英文时，界面和数据会一起切换。
+助手优先使用内置或已缓存的数据，在后台下载并校验更新。可在「设置 → 数据版本」核对当前版本。简体中文、繁体中文、英文和韩文的界面与数据一起切换。首次启动时，系统首选语言为韩语的用户默认使用 한국어，已有语言偏好保持不变。
+
+游戏标题识别优先跟随 LCU 返回的语言，无法获取时使用助手当前语言。韩文使用内置的 [Korean PP-OCRv5](./resources/paddleocr/rec-ko/README.md)，三卡和四卡均按原位置识别。韩语界面仍使用相同来源的统计数据，数据来源与区服以界面标注为准。
 
 **战绩上传**与个人 API Key 无关。当服务端开启采集时，官方 Windows 版会向 ARAMGG 上传符合条件的已结束对局，其中可能包含参与者的 PUUID 和 Riot ID。详见 [战绩上传字段与范围](./docs/MATCH_HISTORY_UPLOAD_API.md)。
 
@@ -96,7 +98,7 @@ npm run prepare:client-data
 npm run dev
 ```
 
-`prepare:client-data` 下载并校验三种客户端语言的数据。提交前运行以下检查。
+`prepare:client-data` 下载并校验四种客户端语言的数据。首次发布韩语支持前，先在数据服务上提供 `/api/client/v1/config?locale=ko-KR` 和对应数据分片，再打包客户端。提交前运行以下检查。
 
 ```bash
 npm run test:unit
@@ -117,7 +119,7 @@ npm run build
 <details>
 <summary><strong>维护者发布与质量检查</strong></summary>
 
-[发布工作流](./.github/workflows/release-windows.yml) 在 Windows 和 Apple 芯片 Mac 上运行 lint、类型检查和单元测试，再打包并验证三种语言的数据及应用启动。Mac 还会运行 OCR 样本检查。只有官方 Windows 构建会注入生产战绩上传配置。
+[发布工作流](./.github/workflows/release-windows.yml) 在 Windows 和 Apple 芯片 Mac 上运行 lint、类型检查和单元测试，再打包并验证四种语言的数据及应用启动。Mac 还会运行 OCR 样本检查。只有官方 Windows 构建会注入生产战绩上传配置。
 
 根据版本变更选择 `npm run release:patch`、`npm run release:minor` 或 `npm run release:major` 创建版本提交和附注标签，再运行 `npm run release:push`。工作流验证通过后会将这次 GitHub Release 标记为 Latest。
 

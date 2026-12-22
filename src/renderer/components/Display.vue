@@ -555,6 +555,7 @@ const supportedLocales = ref([
     { code: 'zh-CN', label: 'Simplified Chinese', nativeLabel: '简体中文' },
     { code: 'en-US', label: 'English', nativeLabel: 'English' },
     { code: 'zh-TW', label: 'Traditional Chinese', nativeLabel: '繁體中文' },
+    { code: 'ko-KR', label: 'Korean', nativeLabel: '한국어' },
 ])
 const localeLoading = ref(false)
 const ARAMGG_HOME_URL = 'https://aramgg.com'

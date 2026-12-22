@@ -131,13 +131,14 @@ function getPosterSavePath(filePath: unknown): string {
 
 async function validateLolDirectory(lolPath: unknown) {
     const normalizedInput = typeof lolPath === 'string' ? lolPath.trim() : ''
+    const korean = getDataLocale() === 'ko-KR'
 
     if (!normalizedInput) {
         return {
             success: true,
             valid: false,
             reason: 'empty',
-            message: '请输入英雄联盟安装目录，或点击浏览选择目录。',
+            message: korean ? '리그 오브 레전드 설치 경로를 입력하거나 찾아보기를 눌러 폴더를 선택하세요.' : '请输入英雄联盟安装目录，或点击浏览选择目录。',
             path: '',
             normalizedPath: '',
         }
@@ -150,7 +151,7 @@ async function validateLolDirectory(lolPath: unknown) {
             success: true,
             valid: false,
             reason: 'not-found',
-            message: '这个路径不存在。请检查拼写，或点击浏览重新选择。',
+            message: korean ? '경로가 존재하지 않습니다. 입력한 경로를 확인하거나 폴더를 다시 선택하세요.' : '这个路径不存在。请检查拼写，或点击浏览重新选择。',
             path: normalizedInput,
             normalizedPath: installInfo.normalizedPath,
         }
@@ -161,7 +162,7 @@ async function validateLolDirectory(lolPath: unknown) {
             success: true,
             valid: false,
             reason: 'not-directory',
-            message: '请选择文件夹路径，不要选择 exe 文件或快捷方式。',
+            message: korean ? '실행 파일이나 바로 가기 대신 폴더를 선택하세요.' : '请选择文件夹路径，不要选择 exe 文件或快捷方式。',
             path: normalizedInput,
             normalizedPath: installInfo.normalizedPath,
         }
@@ -176,7 +177,9 @@ async function validateLolDirectory(lolPath: unknown) {
                 success: true,
                 valid: false,
                 reason: `${directoryName}-subdirectory`,
-                message: `当前选中的是 ${path.basename(normalizedDirectory)} 子目录，请改选上一层英雄联盟安装目录。`,
+                message: korean
+                    ? `${path.basename(normalizedDirectory)}의 상위 폴더인 리그 오브 레전드 설치 폴더를 선택하세요.`
+                    : `当前选中的是 ${path.basename(normalizedDirectory)} 子目录，请改选上一层英雄联盟安装目录。`,
                 path: normalizedInput,
                 normalizedPath: installInfo.normalizedPath,
                 suggestedPath: parentPath,
@@ -191,7 +194,7 @@ async function validateLolDirectory(lolPath: unknown) {
                 success: true,
                 valid: false,
                 reason: 'riot-client-directory',
-                message: '当前选中的是 Riot Client 目录，请选择同级的 League of Legends 游戏目录。',
+                message: korean ? 'Riot Client 폴더와 같은 위치에 있는 League of Legends 폴더를 선택하세요.' : '当前选中的是 Riot Client 目录，请选择同级的 League of Legends 游戏目录。',
                 path: normalizedInput,
                 normalizedPath: installInfo.normalizedPath,
                 suggestedPath: siblingLolPath,
@@ -206,7 +209,7 @@ async function validateLolDirectory(lolPath: unknown) {
                 success: true,
                 valid: false,
                 reason: 'publisher-root-directory',
-                message: '当前选中的是上级安装目录，请选择英雄联盟游戏目录。',
+                message: korean ? '선택한 폴더 안에서 리그 오브 레전드 설치 폴더를 선택하세요.' : '当前选中的是上级安装目录，请选择英雄联盟游戏目录。',
                 path: normalizedInput,
                 normalizedPath: installInfo.normalizedPath,
                 suggestedPath: childLolPath,
@@ -219,7 +222,7 @@ async function validateLolDirectory(lolPath: unknown) {
             success: true,
             valid: false,
             reason: 'missing-league-client',
-            message: '未找到 LeagueClient.exe 或 LeagueClient 文件夹，请选择英雄联盟安装目录。',
+            message: korean ? 'LeagueClient.exe 또는 LeagueClient 폴더를 찾을 수 없습니다. 리그 오브 레전드 설치 폴더를 선택하세요.' : '未找到 LeagueClient.exe 或 LeagueClient 文件夹，请选择英雄联盟安装目录。',
             path: normalizedInput,
             normalizedPath: installInfo.normalizedPath,
         }
@@ -229,7 +232,7 @@ async function validateLolDirectory(lolPath: unknown) {
         success: true,
         valid: true,
         reason: 'ok',
-        message: '目录可用。自动发现失败时会用它读取 lockfile 或客户端日志。',
+        message: korean ? '사용 가능한 경로입니다. 자동 감지에 실패하면 이 경로에서 lockfile이나 클라이언트 로그를 읽습니다.' : '目录可用。自动发现失败时会用它读取 lockfile 或客户端日志。',
         path: installInfo.normalizedPath,
         normalizedPath: installInfo.normalizedPath,
         layout: installInfo.layout,
@@ -694,8 +697,8 @@ export function registerIpcHandlers(isDev: boolean): void {
             const mainWindow = getMainWindow()
             const dialogOptions: OpenDialogOptions = {
                 properties: ['openDirectory'],
-                title: '选择英雄联盟游戏目录',
-                message: '请选择英雄联盟安装目录',
+                title: getDataLocale() === 'ko-KR' ? '리그 오브 레전드 폴더 선택' : '选择英雄联盟游戏目录',
+                message: getDataLocale() === 'ko-KR' ? '리그 오브 레전드 설치 폴더를 선택하세요.' : '请选择英雄联盟安装目录',
             }
             const result = mainWindow && !mainWindow.isDestroyed()
                 ? await dialog.showOpenDialog(mainWindow, dialogOptions)
@@ -869,10 +872,10 @@ export function registerIpcHandlers(isDev: boolean): void {
             const buffer = getPosterPngBuffer(dataUrl)
             const ownerWindow = BrowserWindow.fromWebContents(event.sender) || getMainWindow()
             const dialogOptions = {
-                title: '保存赛后海报',
+                title: getDataLocale() === 'ko-KR' ? '게임 결과 포스터 저장' : '保存赛后海报',
                 defaultPath: suggestedFilename,
                 filters: [
-                    { name: 'PNG 图片', extensions: ['png'] },
+                    { name: getDataLocale() === 'ko-KR' ? 'PNG 이미지' : 'PNG 图片', extensions: ['png'] },
                 ],
             }
             const result = ownerWindow

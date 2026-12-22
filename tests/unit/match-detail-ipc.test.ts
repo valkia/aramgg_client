@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(), open: vi.fn(), close: vi.fn(), notify: vi.fn(), prepare: vi.fn(),
 }))
 vi.mock('electron', () => ({
+  app: { getPreferredSystemLanguages: () => ['en-US'] },
   ipcMain: { handle: (channel: string, handler: any) => mocks.handlers.set(channel, handler) },
   BrowserWindow: { fromWebContents: (sender: any) => mocks.owners.get(sender) },
 }))
