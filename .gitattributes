@@ -1,0 +1,2 @@
+# 打包时按原始字节校验韩语模型的字典与配置。
+resources/paddleocr/rec-ko/inference.yml text eol=lf
