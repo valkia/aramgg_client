@@ -211,6 +211,7 @@ jobs:
           - Both platforms passed packaged window smoke checks; the macOS smoke check also runs OCR against a committed fixture. Live game acceptance is separate.
 
           macOS setup and known limits: https://github.com/valkia/aramgg_client/blob/master/docs/MACOS.md
+          한국어 설치 및 권한 설정 안내 https://github.com/valkia/aramgg_client/blob/master/docs/MACOS.ko.md
           NOTES
             gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
               --verify-tag --title "$GITHUB_REF_NAME" \

@@ -1,5 +1,7 @@
 # macOS support (preview)
 
+[한국어 설치 및 권한 설정 안내](./MACOS.ko.md)
+
 Mac port contributed by **ironieser**, based on
 [valkia/aramgg_client](https://github.com/valkia/aramgg_client).
 Upstream attribution and commit history are retained. This branch does not add
@@ -17,7 +19,7 @@ npm run dev
 npm run pack:mac
 ```
 
-The packaging script prepares the three locale datasets and produces a ZIP in
+The packaging script prepares the four locale datasets and produces a ZIP in
 `build/`. Extract it to obtain `aramgg_client.app`. The native Node-API capture
 module is built by `predev`/`prebuild`. `pack:mac` always rebuilds it explicitly
 (it does not rely on npm `prebuild`), verifies that it loads and exposes the
@@ -33,7 +35,7 @@ GitHub Actions builds the Apple silicon ZIP alongside the Windows installer in
 before a tag creates a regular GitHub release marked as Latest.
 GitHub-only packages do not update the production client version
 configuration. Download the Mac ZIP from that release and extract it;
-the macOS CI also verifies all three bundled locale datasets and runs fixture OCR.
+the macOS CI also verifies all four bundled locale datasets and runs fixture OCR.
 
 ## Permissions and use
 
