@@ -186,6 +186,11 @@ export function tryNormalizeDataLocale(value: unknown): SupportedDataLocale | nu
     .replace(/_/g, '-')
     .toLowerCase()
 
+  // 兼容海外地区或带脚本码的韩语系统标签（如 ko-US、ko-Kore-KR）。
+  if (normalized === 'ko' || /^ko(?:-[a-z0-9]{2,8})+$/.test(normalized)) {
+    return 'ko-KR'
+  }
+
   return localeAliases.get(normalized) || null
 }
 

@@ -2039,7 +2039,8 @@ function getAugmentMatchEntries(database) {
             continue
         }
 
-        const scannedKey = `${entry.augmentData.id}:${normalizedName}`
+        // 与 mergeAugmentBaseRecord / matchAugmentDatabase 一致，跨语言同名海克斯按韩语分域分别保留。
+        const scannedKey = `${entry.augmentData.id}:${entry.locale === 'ko-KR' ? 'ko' : 'other'}:${normalizedName}`
         if (scannedNames.has(scannedKey)) {
             continue
         }

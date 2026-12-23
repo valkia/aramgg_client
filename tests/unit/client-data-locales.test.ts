@@ -194,8 +194,14 @@ describe('runtime client data locale validation', () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await seedOcrLocale('ko-KR', '16.24.3', '거인의 결의')
-    const { getDataLocale, tryNormalizeDataLocale, loadAugmentBaseForOcrLocale } = await import('../../src/main/data-loader.ts')
-    for (const input of ['ko_KR', 'ko', 'ko-KR']) expect(tryNormalizeDataLocale(input)).toBe('ko-KR')
+    const { getDataLocale, normalizeDataLocale, tryNormalizeDataLocale, loadAugmentBaseForOcrLocale } = await import('../../src/main/data-loader.ts')
+    for (const input of ['ko_KR', 'ko', 'ko-KR', 'ko-US', 'ko-JP', 'ko-Kore-KR', 'ko_Hang_KR']) {
+      expect(tryNormalizeDataLocale(input)).toBe('ko-KR')
+      expect(normalizeDataLocale(input)).toBe('ko-KR')
+    }
+    for (const invalid of ['kok', 'ko-', 'ko-../x']) {
+      expect(tryNormalizeDataLocale(invalid)).toBeNull()
+    }
     expect(await loadAugmentBaseForOcrLocale('ko_KR')).toMatchObject({
       locale: 'ko-KR', augments: [{ name: '거인의 결의' }],
     })

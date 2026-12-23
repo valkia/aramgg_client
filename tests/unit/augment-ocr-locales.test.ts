@@ -33,6 +33,47 @@ describe('localized augment OCR loading', () => {
     }
   })
 
+  it.each(['en-US', 'ko-KR'] as const)('keeps cross-locale shared titles like RISE matchable for both ko-KR and en-US (loaded from %s first)', async (initialLocale) => {
+    vi.stubEnv('ARAMGG_OCR_LOCALE', '')
+    const loadLocale = vi.fn(async (locale: string) => ({
+      locale,
+      dataVersion: `16.24.4-${locale}`,
+      augments: [{
+        id: 3159,
+        name: locale === 'en-US' || locale === 'ko-KR' ? 'RISE' : '崛起',
+        rarity: 'kPrismatic',
+        iconPath: null,
+      }],
+    }))
+
+    vi.doMock('../../src/main/data-loader.ts', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../../src/main/data-loader.ts')>(),
+      getDataLocale: () => initialLocale,
+      loadAugmentBaseForOcrLocale: loadLocale,
+    }))
+    vi.doMock('../../src/main/services/lcu/process-auth-discovery.ts', () => ({
+      discoverLcuAuthFromProcess: vi.fn(async () => [null, null]),
+    }))
+
+    const { matchAugmentDatabase, shutdownImageAnalyzer } = await import('../../src/main/image-analyzer.ts')
+    try {
+      await matchAugmentDatabase('RISE', initialLocale)
+      // 等待后台语种加载完毕，确保四语全量合并后缓存去重不会丢弃任一域。
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(loadLocale).toHaveBeenCalledTimes(4)
+
+      expect(await matchAugmentDatabase('RISE', 'ko-KR')).toMatchObject([
+        { id: '3159', name: 'RISE', matchLocale: 'ko-KR' },
+      ])
+      expect(await matchAugmentDatabase('RISE', 'en-US')).toMatchObject([
+        { id: '3159', name: 'RISE', matchLocale: 'en-US' },
+      ])
+    } finally {
+      await shutdownImageAnalyzer()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('does not wait for background locales before matching the current language', async () => {
     const never = new Promise<any>(() => {})
     const loadLocale = vi.fn(async (locale: string) => {

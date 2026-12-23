@@ -10,8 +10,8 @@ export function normalizeAppLocale(locale: unknown): AppLocale {
     return value as AppLocale
   }
 
-  const lower = value.toLowerCase()
-  if (lower === 'ko' || lower === 'ko-kr' || lower === 'ko_kr') {
+  const lower = value.replace(/_/g, '-').toLowerCase()
+  if (lower === 'ko' || /^ko(?:-[a-z0-9]{2,8})+$/.test(lower)) {
     return 'ko-KR'
   }
   if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') {
