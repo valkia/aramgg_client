@@ -23,7 +23,7 @@ function rate(value: unknown): number | null {
 }
 
 /** The client-v1 champion index stores fractional rates; absent samples stay absent. */
-export function mapChampionRankings(payload: unknown, context: RankingContext): ChampionRankings {
+export function mapChampionRankings(payload: unknown, context: RankingContext, mainlandIndex?: unknown): ChampionRankings {
   const envelope = record(payload)
   const meta = record(envelope.meta)
   if (text(envelope.locale || meta.locale) && text(envelope.locale || meta.locale) !== context.locale) {
@@ -39,6 +39,16 @@ export function mapChampionRankings(payload: unknown, context: RankingContext): 
   const gamePatch = text(meta.gamePatch || envelope.gamePatch || context.gamePatch)
   const generatedAt = text(meta.generatedAt || envelope.generatedAt || context.generatedAt)
   const seen = new Set<number>()
+  const aliases = new Map<number, string[]>()
+  const chinese = record(mainlandIndex)
+  if (context.locale === 'zh-MY' && Array.isArray(chinese.data)
+    && (chinese.locale ?? record(chinese.meta).locale ?? 'zh-CN') === 'zh-CN') {
+    for (const entry of chinese.data) {
+      const row = record(entry)
+      const id = integer(row.id, 1)
+      if (id) aliases.set(id, [text(row.name), text(row.title)].filter(Boolean))
+    }
+  }
   const champions: ChampionRankingEntry[] = []
   for (const entry of entries) {
     const champion = record(entry)
@@ -48,6 +58,7 @@ export function mapChampionRankings(payload: unknown, context: RankingContext): 
     const stats = record(champion.stats ?? champion)
     champions.push({
       championId,
+      ...(aliases.has(championId) ? { searchAliases: aliases.get(championId) } : {}),
       name: text(champion.name || champion.nameCN),
       alias: text(champion.alias || champion.nameEN),
       title: text(champion.title),

@@ -37,8 +37,9 @@ function assertRendererStoreKey(key: unknown): asserts key is AppStoreKey {
 
 export function registerPreferencesIpcHandlers(): void {
   const storedLocale = store.get(APP_LOCALE_KEY)
-  const firstRunKorean = !storedLocale && normalizeDataLocale(app.getPreferredSystemLanguages()[0]) === 'ko-KR'
-  const startupLocale = normalizeDataLocale(storedLocale || (firstRunKorean ? 'ko-KR' : DEFAULT_DATA_LOCALE))
+  const systemLocale = storedLocale ? null : normalizeDataLocale(app.getPreferredSystemLanguages()[0])
+  const firstRunLocale = systemLocale === 'ko-KR' || systemLocale === 'zh-MY' ? systemLocale : DEFAULT_DATA_LOCALE
+  const startupLocale = normalizeDataLocale(storedLocale || firstRunLocale)
   setDataLocale(DEFAULT_DATA_LOCALE)
 
   const startupDataLocalePromise = prepareDataLocale(startupLocale)

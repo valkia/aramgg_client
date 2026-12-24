@@ -76,6 +76,7 @@ describe('multi-locale client-data bundle preparation', () => {
       ['en-US', '16.13.3-en'],
       ['zh-TW', '16.13.3-tw'],
       ['ko-KR', '16.13.3-ko'],
+      ['zh-MY', '16.13.3-my'],
     ])
     const bodies = new Map<string, string>()
 

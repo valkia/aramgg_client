@@ -3,7 +3,7 @@ import type { ChampionRankingEntry, SupportedDataLocale } from '../../shared/ipc
 import type { ChampionPatchEvidence, ChampionTrendPoint, PatchChangeRecord } from '../../shared/patch-evidence.ts'
 
 type ArchivePoint = { source: string; version: string; date: string; tier: string; winRate: number; pickRate: number; numGames: number | null }
-type Patch = { publicPatch: string; effectiveDate: string; sourceUrl: string; locales: Record<SupportedDataLocale, PatchChangeRecord[]> }
+type Patch = { publicPatch: string; effectiveDate: string; sourceUrl: string; locales: Record<Exclude<SupportedDataLocale, 'zh-MY'>, PatchChangeRecord[]> }
 export type PatchEvidenceArchive = {
   schemaVersion: number; queueId: number; source: string; region: string
   verifiedAt: string; archivedAt: string; sourceUrl: string
@@ -41,7 +41,8 @@ export function buildChampionPatchEvidence(
     evidence.notes = {
       publicPatch: patch.publicPatch, effectiveDate: patch.effectiveDate,
       sourceUrl: patch.sourceUrl, verifiedAt: data.verifiedAt,
-      records: patch.locales[context.locale].filter((record) => record.kind !== 'champion' || record.subjectId === champion.championId),
+      records: patch.locales[context.locale === 'zh-MY' ? 'zh-CN' : context.locale]
+        .filter((record) => record.kind !== 'champion' || record.subjectId === champion.championId),
     }
   }
   if (!publicPatch || !rate(champion.winRate) || !rate(champion.pickRate) || !samples(champion.numGames) || champion.tier === null || !Number.isSafeInteger(champion.tier) || champion.tier < 1) return evidence

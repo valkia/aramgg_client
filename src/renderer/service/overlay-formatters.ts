@@ -17,6 +17,7 @@ export function getLocalizedText(value: unknown): string {
   const localized = value as Record<string, unknown>
   const localeKeys = {
     'zh-CN': ['zh_CN', 'zh_cn', 'zh-CN'],
+    'zh-MY': ['zh_MY', 'zh_my', 'zh-MY'],
     'en-US': ['en_US', 'en_us', 'en-US'],
     'zh-TW': ['zh_TW', 'zh_tw', 'zh-TW', 'zh_Hant'],
     'ko-KR': ['ko_KR', 'ko_kr', 'ko-KR', 'ko'],

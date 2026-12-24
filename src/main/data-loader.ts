@@ -118,6 +118,7 @@ export const SUPPORTED_DATA_LOCALES: Array<{
   { code: 'en-US', label: 'English', nativeLabel: 'English' },
   { code: 'zh-TW', label: 'Traditional Chinese', nativeLabel: '繁體中文' },
   { code: 'ko-KR', label: 'Korean', nativeLabel: '한국어' },
+  { code: 'zh-MY', label: 'Chinese (Malaysia)', nativeLabel: '简体中文（马来西亚）' },
 ]
 
 const CONFIG_TTL_MS = 5 * 60 * 1000
@@ -166,6 +167,8 @@ const localeAliases = new Map<string, SupportedDataLocale>([
   ['zh-cn', 'zh-CN'],
   ['zh-hans', 'zh-CN'],
   ['zh-sg', 'zh-CN'],
+  ['zh-my', 'zh-MY'],
+  ['zh-hans-my', 'zh-MY'],
   ['cn', 'zh-CN'],
   ['en', 'en-US'],
   ['en-us', 'en-US'],
@@ -2241,12 +2244,14 @@ function mapPublicItem(item: any, locale: SupportedDataLocale): any {
       zh_CN: item.name,
       en_us: item.name,
       ...(locale === 'ko-KR' ? { ko_kr: item.name } : {}),
+      ...(locale === 'zh-MY' ? { zh_my: item.name } : {}),
     },
     description: {
       zh_cn: item.description || '',
       zh_CN: item.description || '',
       en_us: item.description || '',
       ...(locale === 'ko-KR' ? { ko_kr: item.description || '' } : {}),
+      ...(locale === 'zh-MY' ? { zh_my: item.description || '' } : {}),
     },
     iconPath: item.iconUrl || null,
     iconUrl: item.iconUrl || null,
@@ -2581,7 +2586,16 @@ export async function loadChampionRankings(
     findManifestPath(dataSet.manifest, 'champions.json'),
     { locale: dataSet.locale }
   )
-  return mapChampionRankings(payload, { ...dataSet.config, locale, dataVersion: dataSet.dataVersion })
+  // 只从本机读取国服别名，搜索不切换数据集，也不触发其他语言的下载。
+  let mainlandIndex
+  if (locale === 'zh-MY') {
+    const [local] = await readCurrentDataPointerCandidates('zh-CN')
+    const version = local?.pointer?.dataVersion
+    if (typeof version === 'string' && version) {
+      mainlandIndex = await readCachedVersionedDataFile(version, 'champions.json', 'zh-CN').catch(() => null)
+    }
+  }
+  return mapChampionRankings(payload, { ...dataSet.config, locale, dataVersion: dataSet.dataVersion }, mainlandIndex)
 }
 
 export async function getChampionDetailData(

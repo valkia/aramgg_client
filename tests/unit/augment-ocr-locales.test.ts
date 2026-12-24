@@ -58,9 +58,9 @@ describe('localized augment OCR loading', () => {
     const { matchAugmentDatabase, shutdownImageAnalyzer } = await import('../../src/main/image-analyzer.ts')
     try {
       await matchAugmentDatabase('RISE', initialLocale)
-      // 等待后台语种加载完毕，确保四语全量合并后缓存去重不会丢弃任一域。
+      // 等待后台语种加载完毕，确保合并后缓存去重不会丢弃任一域。
       await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(loadLocale).toHaveBeenCalledTimes(4)
+      expect(loadLocale).toHaveBeenCalledTimes(5)
 
       expect(await matchAugmentDatabase('RISE', 'ko-KR')).toMatchObject([
         { id: '3159', name: 'RISE', matchLocale: 'ko-KR' },
@@ -71,6 +71,75 @@ describe('localized augment OCR loading', () => {
     } finally {
       await shutdownImageAnalyzer()
       vi.unstubAllEnvs()
+    }
+  })
+
+  it('按 LCU 选择马来西亚中文，同名卡仅在同轮品质明确时匹配并保留槽位', async () => {
+    vi.stubEnv('ARAMGG_OCR_LOCALE', '')
+    vi.doMock('axios', () => ({ default: { get: async () => ({ status: 200, data: { locale: 'zh_MY' } }) } }))
+    vi.doMock('../../src/main/services/lcu/process-auth-discovery.ts', () => ({
+      discoverLcuAuthFromProcess: async () => ['fixture', 1234],
+    }))
+    vi.doMock('../../src/main/data-loader.ts', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../../src/main/data-loader.ts')>(),
+      getDataLocale: () => 'en-US',
+      loadAugmentBaseForOcrLocale: async (locale: string) => ({
+        locale, augments: locale !== 'zh-MY' ? [] : [
+          { id: 2076, name: '坚定不移', rarity: 'kSilver' },
+          { id: 3263, name: '坚定不移', rarity: 'kGold' },
+          { id: 10, name: '白银甲', rarity: 'kSilver' },
+          { id: 11, name: '白银乙', rarity: 'kSilver' },
+          { id: 12, name: '黄金甲', rarity: 'kGold' },
+          { id: 13, name: '黄金乙', rarity: 'kGold' },
+        ],
+      }),
+    }))
+    const analyzer = await import('../../src/main/image-analyzer.ts')
+    const scan = async (left: string, right: string) => {
+      const result = await analyzer.buildOrderedTitleAugmentResult(
+        [left, '坚定不移', right], [], { regions: [{}, {}, {}] }, 'paddleocr', 'zh-MY')
+      return result.slotDiagnostics.map(slot => slot.matchedId)
+    }
+    try {
+      expect(await analyzer.matchAugmentDatabase('白银甲')).toMatchObject([{ matchLocale: 'zh-MY' }])
+      expect(await analyzer.matchAugmentDatabase('坚定不移')).toEqual([])
+      expect(await scan('白银甲', '白银乙')).toEqual(['10', '2076', '11'])
+      expect(await scan('黄金甲', '黄金乙')).toEqual(['12', '3263', '13'])
+      expect(await scan('白银甲', '黄金乙')).toEqual(['10', null, '13'])
+      expect(await scan('', '黄金乙')).toEqual([null, null, '13'])
+    } finally {
+      await analyzer.shutdownImageAnalyzer()
+      vi.unstubAllEnvs()
+      vi.doUnmock('axios')
+    }
+  })
+
+  it('只在马来西亚中文标题恰好漏读首字时恢复一曲红人，保留原始识别文本和卡位', async () => {
+    vi.doMock('../../src/main/data-loader.ts', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../../src/main/data-loader.ts')>(),
+      getDataLocale: () => 'en-US',
+      loadAugmentBaseForOcrLocale: async (locale: string) => ({
+        locale, augments: locale !== 'zh-MY' ? [] : [
+          { id: 3058, name: '挠痒怪兽' },
+          { id: 3060, name: '一曲红人' },
+          { id: 3071, name: '铜管轰击' },
+        ],
+      }),
+    }))
+    const analyzer = await import('../../src/main/image-analyzer.ts')
+    try {
+      for (const text of ['一曲红人', '曲红人', '- 曲红人']) {
+        const result = await analyzer.buildOrderedTitleAugmentResult(
+          ['挠痒怪兽', text, '', '铜管轰击'], [], { regions: [{}, {}, {}, {}] }, 'paddleocr', 'zh-MY')
+        expect(result.slotDiagnostics.map(slot => slot.matchedId)).toEqual(['3058', '3060', null, '3071'])
+        expect(result.slotDiagnostics[1]).toMatchObject({ text, matchedName: '一曲红人' })
+      }
+      for (const text of ['红人', '曲红', '曲虹人', '曲红人的技能']) {
+        expect(await analyzer.matchAugmentDatabase(text, 'zh-MY')).toEqual([])
+      }
+      expect(await analyzer.matchAugmentDatabase('曲红人', 'zh-CN')).toEqual([])
+    } finally {
+      await analyzer.shutdownImageAnalyzer()
     }
   })
 

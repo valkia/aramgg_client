@@ -6,6 +6,7 @@ import { liveAdvisorZhTW } from './live-advisor/zh-tw.ts'
 
 export const liveAdvisorMessages: Record<SupportedDataLocale, Record<string, unknown>> = {
   'zh-CN': liveAdvisorZhCN,
+  'zh-MY': liveAdvisorZhCN,
   'en-US': liveAdvisorEnUS,
   'zh-TW': liveAdvisorZhTW,
   'ko-KR': liveAdvisorKoKR,

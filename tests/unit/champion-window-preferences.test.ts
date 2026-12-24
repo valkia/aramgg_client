@@ -73,7 +73,7 @@ vi.mock('../../src/main/security/trusted-ipc.ts', () => ({ trustedIpcMain: {
   handle: (channel: string, handler: (...args: any[]) => any) => mocks.handlers.set(channel, handler),
 } }))
 vi.mock('../../src/main/data-loader.ts', () => ({
-  DEFAULT_DATA_LOCALE: 'zh-CN', SUPPORTED_DATA_LOCALES: ['zh-CN', 'en-US', 'zh-TW', 'ko-KR'],
+  DEFAULT_DATA_LOCALE: 'zh-CN', SUPPORTED_DATA_LOCALES: ['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY'],
   getDataLocale: () => 'zh-CN', normalizeDataLocale: (locale: string) => locale,
   prepareDataLocale: async (locale: string) => ({ locale }), setDataLocale: vi.fn(),
 }))

@@ -556,6 +556,7 @@ const supportedLocales = ref([
     { code: 'en-US', label: 'English', nativeLabel: 'English' },
     { code: 'zh-TW', label: 'Traditional Chinese', nativeLabel: '繁體中文' },
     { code: 'ko-KR', label: 'Korean', nativeLabel: '한국어' },
+    { code: 'zh-MY', label: 'Chinese (Malaysia)', nativeLabel: '简体中文（马来西亚）' },
 ])
 const localeLoading = ref(false)
 const ARAMGG_HOME_URL = 'https://aramgg.com'
@@ -1372,10 +1373,11 @@ onBeforeUnmount(() => {
 }
 
 .header-locale-trigger {
-    width: 132px;
+    width: max-content;
+    min-width: 132px;
     height: 40px;
     position: relative;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     justify-content: flex-start;
     gap: 8px;
     padding: 0 10px;
@@ -1419,7 +1421,7 @@ onBeforeUnmount(() => {
 
 .header-locale-value {
     min-width: 0;
-    flex: 1;
+    flex: 1 1 auto;
     overflow: hidden;
     text-align: left;
     text-overflow: ellipsis;

@@ -7,7 +7,7 @@ import { mainNavigationMessages } from './main-navigation.ts'
 import { patchEvidenceMessages } from './patch-evidence.ts'
 import { liveAdvisorMessages } from './live-advisor.ts'
 
-export const messages = {
+const baseMessages = {
   'zh-CN': {
     patchEvidence: patchEvidenceMessages['zh-CN'],
     mainNavigation: mainNavigationMessages['zh-CN'],
@@ -899,6 +899,11 @@ export const messages = {
       unknown: '알 수 없음',
     },
   },
+} as const
+
+export const messages = {
+  ...baseMessages,
+  'zh-MY': baseMessages['zh-CN'],
 } as const satisfies Record<SupportedDataLocale, unknown>
 
 export type AppLocale = SupportedDataLocale

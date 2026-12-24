@@ -31,15 +31,17 @@ afterEach(() => {
 
 describe('renderer i18n', () => {
   it('keeps the locale contract aligned with client data locales', () => {
-    expect(SUPPORTED_APP_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR'])
+    expect(SUPPORTED_APP_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY'])
     expect(normalizeAppLocale('en-GB')).toBe('en-US')
     expect(normalizeAppLocale('zh-Hant')).toBe('zh-TW')
     expect(normalizeAppLocale('ko_KR')).toBe('ko-KR')
+    expect(normalizeAppLocale('zh_MY')).toBe('zh-MY')
+    expect(normalizeAppLocale('zh-Hans-MY')).toBe('zh-MY')
     expect(normalizeAppLocale('ko')).toBe('ko-KR')
     expect(normalizeAppLocale('ko-US')).toBe('ko-KR')
     expect(normalizeAppLocale('ko-Kore-KR')).toBe('ko-KR')
     expect(normalizeAppLocale('kok')).toBe(DEFAULT_APP_LOCALE)
-    expect(SUPPORTED_APP_LOCALES.map(mapClientLocaleToApiLocale)).toEqual(['zh-CN', 'en', 'zh-TW', 'ko'])
+    expect(SUPPORTED_APP_LOCALES.map(mapClientLocaleToApiLocale)).toEqual(['zh-CN', 'en', 'zh-TW', 'ko', 'zh-MY'])
     expect(normalizeAppLocale('unsupported')).toBe(DEFAULT_APP_LOCALE)
   })
 
@@ -49,6 +51,7 @@ describe('renderer i18n', () => {
     expect(collectLeafKeys(messages['en-US'])).toEqual(expectedKeys)
     expect(collectLeafKeys(messages['zh-TW'])).toEqual(expectedKeys)
     expect(collectLeafKeys(messages['ko-KR'])).toEqual(expectedKeys)
+    expect(collectLeafKeys(messages['zh-MY'])).toEqual(expectedKeys)
     for (const key of expectedKeys) {
       const leaf = (tree: unknown) => key.split('.').reduce((node: any, part) => node[part], tree)
       const korean = String(leaf(messages['ko-KR']))

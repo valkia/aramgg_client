@@ -1418,13 +1418,25 @@ function extractPaddleOcrSlotTexts(items = [], rowBounds = []) {
         .trim())
 }
 
-async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, engine, localeHint) {
+export async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, engine, localeHint) {
     const augments = []
     const seenIds = new Set()
     const slotDiagnostics = []
-
+    const slots = []
     for (const [index] of (groupRegion.regions || []).entries()) {
-        const rawText = slotTexts[index]?.trim() || ''
+        const text = slotTexts[index]?.trim() || ''
+        const tied = []
+        const matches = text ? await matchAugmentDatabase(text, localeHint, tied) : []
+        slots.push({ text, matches, tied })
+    }
+
+    // 马来西亚中文的「坚定不移」有白银和黄金两张卡。只用同轮两张不同卡的完整标题作旁证。
+    const peers = slots.flatMap(({ text, matches }) =>
+        matches.length === 1 && normalizeOcrText(text) === normalizeOcrText(matches[0].matchName) ? matches : [])
+    const sharedRarity = new Set(peers.map(peer => peer.id)).size >= 2
+        && peers.every(peer => peer.rarity === peers[0].rarity) ? peers[0].rarity : null
+
+    for (const [index, { text: rawText, matches, tied }] of slots.entries()) {
         const titleFingerprint = rowFingerprints[index] || null
         if (rawText === '') {
             slotDiagnostics.push({ slot: index, text: '', matchedId: null, titleFingerprint, ocrEngine: engine })
@@ -1432,7 +1444,10 @@ async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupR
             continue
         }
 
-        const matches = await matchAugmentDatabase(rawText, localeHint)
+        if (tied.length && sharedRarity && sharedRarity !== 'unknown') {
+            const sameRarity = tied.filter(candidate => candidate.rarity === sharedRarity)
+            if (sameRarity.length === 1) matches.push(sameRarity[0])
+        }
         const match = matches.find(augment => {
             const id = String(augment.id)
             return !seenIds.has(id)
@@ -2091,7 +2106,7 @@ export function prefilterAugmentMatchEntries(matchEntries, normalizedText) {
  * @param {string} recognizedText - OCR识别的文本
  * @returns {Array} 匹配的海克斯列表
  */
-export async function matchAugmentDatabase(recognizedText, frameLocale) {
+export async function matchAugmentDatabase(recognizedText, frameLocale, tied = []) {
     if (!recognizedText || recognizedText.trim() === '') {
         logger.warn(`⚠️ matchAugmentDatabase: 输入文本为空或空白`)
         return []
@@ -2155,6 +2170,14 @@ export async function matchAugmentDatabase(recognizedText, frameLocale) {
 
     logger.debug(`Augment match stats: scanned=${prefilteredEntries.length}/${matchEntries.length}, matched=${matchedCount}`)
 
+    // PaddleOCR 偶尔漏掉标题开头的「一」或识别为短横。只恢复完整别名，不放宽短文本的模糊匹配。
+    if (!candidates.length && localeHint === 'zh-MY' && normalizedText === '曲红人') {
+        const titles = matchEntries.filter(entry => entry.locale === localeHint && entry.normalizedName === '一曲红人')
+        if (titles.length === 1) {
+            return [toAugmentMatch({ ...titles[0], matchLocale: localeHint, match: { distance: 1 } })]
+        }
+    }
+
     candidates.sort((a, b) => {
         if (a.match.distance !== b.match.distance) {
             return a.match.distance - b.match.distance
@@ -2174,6 +2197,18 @@ export async function matchAugmentDatabase(recognizedText, frameLocale) {
         return a.start - b.start
     })
 
+    const best = candidates[0]
+    if (best?.matchLocale === 'zh-MY') {
+        const homonyms = candidates.filter(candidate => candidate.matchLocale === best.matchLocale
+            && candidate.matchName === best.matchName)
+        if (homonyms.length > 1) {
+            if (normalizeOcrText(best.matchName) === normalizedText) {
+                tied.push(...homonyms.map(toAugmentMatch))
+            }
+            return []
+        }
+    }
+
     const selectedCandidates = []
     for (const candidate of candidates) {
         if (selectedCandidates.some(selected => rangesOverlap(candidate, selected))) {
@@ -2192,19 +2227,7 @@ export async function matchAugmentDatabase(recognizedText, frameLocale) {
     })
 
     // Limit text matches from a single title crop.
-    const augments = []
-    for (const candidate of selectedCandidates.slice(0, 3)) {
-        const confidence = candidate.match.distance === 0 ? 0.95 : 0.80
-        augments.push({
-            id: candidate.augmentData.id,
-            name: candidate.matchName || candidate.augmentData.name,
-            displayName: candidate.augmentData.name,
-            matchName: candidate.matchName || candidate.augmentData.name,
-            matchLocale: candidate.matchLocale || DEFAULT_DATA_LOCALE,
-            rarity: candidate.augmentData.rarity,
-            confidence,
-        })
-    }
+    const augments = selectedCandidates.slice(0, 3).map(toAugmentMatch)
 
     if (augments.length > 0) {
         logger.debug(`Matched ${augments.length} augments: ${augments.map(a => `"${a.name}" (id:${a.id})`).join(', ')}`)
@@ -2213,6 +2236,19 @@ export async function matchAugmentDatabase(recognizedText, frameLocale) {
     }
 
     return augments
+}
+
+function toAugmentMatch(candidate) {
+    const name = candidate.matchName || candidate.augmentData.name
+    return {
+        id: candidate.augmentData.id,
+        name,
+        displayName: candidate.augmentData.name,
+        matchName: name,
+        matchLocale: candidate.matchLocale || DEFAULT_DATA_LOCALE,
+        rarity: candidate.augmentData.rarity,
+        confidence: candidate.match.distance === 0 ? 0.95 : 0.80,
+    }
 }
 
 /**

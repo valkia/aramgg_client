@@ -25,7 +25,7 @@ const PROGRESS_LOG_INTERVAL_MS = parsePositiveInteger(
 )
 
 export const DEFAULT_CLIENT_DATA_LOCALE = 'zh-CN'
-export const SUPPORTED_CLIENT_DATA_LOCALES = ['zh-CN', 'en-US', 'zh-TW', 'ko-KR']
+export const SUPPORTED_CLIENT_DATA_LOCALES = ['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY']
 
 const REQUIRED_DATA_PATHS = new Set([
   'augments.json',
@@ -40,6 +40,8 @@ const localeAliases = new Map([
   ['zh-cn', 'zh-CN'],
   ['zh-hans', 'zh-CN'],
   ['zh-sg', 'zh-CN'],
+  ['zh-my', 'zh-MY'],
+  ['zh-hans-my', 'zh-MY'],
   ['cn', 'zh-CN'],
   ['en', 'en-US'],
   ['en-us', 'en-US'],

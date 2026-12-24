@@ -11,6 +11,7 @@ export function normalizeAppLocale(locale: unknown): AppLocale {
   }
 
   const lower = value.replace(/_/g, '-').toLowerCase()
+  if (lower === 'zh-my' || lower === 'zh-hans-my') return 'zh-MY'
   if (lower === 'ko' || /^ko(?:-[a-z0-9]{2,8})+$/.test(lower)) {
     return 'ko-KR'
   }

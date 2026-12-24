@@ -137,7 +137,7 @@ describe('packaged client data locale layout', () => {
       'utf8'
     )
 
-    expect(SUPPORTED_CLIENT_DATA_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR'])
+    expect(SUPPORTED_CLIENT_DATA_LOCALES).toEqual(['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY'])
     for (const locale of SUPPORTED_CLIENT_DATA_LOCALES) {
       expect(source).toContain(`code: '${locale}'`)
     }
@@ -209,7 +209,23 @@ describe('runtime client data locale validation', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(['en-US', 'ko-KR'] as const)('does not label an undeclared config response as %s', async (locale) => {
+  it('按游戏语言读取马来西亚中文的独立词库，保留当前界面语言', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await seedOcrLocale('zh-MY', '16.24.4', '聪明绝顶')
+    const loader = await import('../../src/main/data-loader.ts')
+    for (const input of ['zh_MY', 'zh-my', 'zh-Hans-MY']) {
+      expect(loader.tryNormalizeDataLocale(input)).toBe('zh-MY')
+    }
+    expect(loader.tryNormalizeDataLocale('ms_MY')).toBeNull()
+    expect(await loader.loadAugmentBaseForOcrLocale('zh_MY')).toMatchObject({
+      locale: 'zh-MY', augments: [{ name: '聪明绝顶' }],
+    })
+    expect(loader.getDataLocale()).toBe('zh-CN')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(['en-US', 'ko-KR', 'zh-MY'] as const)('does not label an undeclared config response as %s', async (locale) => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
       dataVersion: '16.13.3',
       manifest: '/api/client/v1/data/16.13.3/manifest.json',

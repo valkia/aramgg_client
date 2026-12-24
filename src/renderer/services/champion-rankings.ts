@@ -38,12 +38,13 @@ export function filterChampionRankings(rows: ChampionRankingEntry[], keyword: st
   const chinese = locale.startsWith('zh')
   return rows.filter((row) => {
     const nicknames = getChampionNicknames(String(row.championId))
-    const haystack = searchText([row.name, row.title, row.alias, row.championId, ...nicknames, extraNames[row.championId]].join(' '))
+    const names = [row.name, row.title, ...(row.searchAliases ?? []), ...nicknames]
+    const haystack = searchText([...names, row.alias, row.championId, extraNames[row.championId]].join(' '))
     return terms.every((term) => {
       if (haystack.includes(term)) return true
       if (!chinese) return false
       // 与主站英雄榜一致，短拼音只搜索昵称，避免单个字母匹配大量称号。
-      const targets = term.length >= 3 ? [row.name, row.title, ...nicknames] : nicknames
+      const targets = term.length >= 3 ? names : nicknames
       return targets.length > 0 && Boolean(PinyinMatch.match(targets.join(' '), term))
     })
   })

@@ -3,6 +3,7 @@ import type { SupportedDataLocale } from './ipc-contract.ts'
 export const API_LOCALES = {
   'zh-CN': 'zh-CN',
   'zh-TW': 'zh-TW',
+  'zh-MY': 'zh-MY',
   'en-US': 'en',
   'ko-KR': 'ko',
 } as const satisfies Record<SupportedDataLocale, string>

@@ -8,6 +8,37 @@ const make = (id: number, stats: object = {}) => ({ id, name: `英雄${id}`, sta
 const mapped = (rows: unknown[]) => mapChampionRankings({ champions: rows }, context).champions
 
 describe('champion ranking index', () => {
+  it('matches Malaysian, mainland and English names without replacing the selected dataset', () => {
+    const my = { data: [{ id: 4, name: '逆命', alias: 'TwistedFate', stats: { winRate: 0.51 } }] }
+    const cn = { data: [{ id: 4, name: '崔斯特', title: '卡牌大师', stats: { winRate: 0.39 } }] }
+    const { champions } = mapChampionRankings(my, { ...context, locale: 'zh-MY' }, cn)
+    for (const query of ['逆命', '崔斯特', 'cuisite', 'TwistedFate']) {
+      expect(filterChampionRankings(champions, query, 'zh-MY')).toMatchObject([{ name: '逆命', winRate: 0.51 }])
+    }
+    expect(mapChampionRankings(my, { ...context, locale: 'zh-MY' }).champions[0].searchAliases).toBeUndefined()
+  })
+
+  it('搜索 TF 时只命中逆命，不把国服名称和称号当作短拼音昵称', () => {
+    const my = { data: [
+      { id: 4, name: '逆命', alias: 'TwistedFate' },
+      { id: 58, name: '雷尼克顿', alias: 'Renekton' },
+      { id: 429, name: '克黎思妲', alias: 'Kalista' },
+    ] }
+    const cn = { data: [
+      { id: 4, name: '崔斯特', title: '卡牌大师' },
+      { id: 58, name: '雷克顿', title: '荒漠屠夫' },
+      { id: 429, name: '卡莉丝塔', title: '复仇之矛' },
+    ] }
+    const { champions } = mapChampionRankings(my, { ...context, locale: 'zh-MY' }, cn)
+    const ids = (query: string) => filterChampionRankings(champions, query, 'zh-MY').map(row => row.championId)
+    for (const query of ['TF', 'tf', 'Ｔｆ', 'TF 卡牌', 'Twisted Fate', '崔斯特', 'cuisite']) {
+      expect(ids(query)).toEqual([4])
+    }
+    expect(ids('荒漠屠夫')).toEqual([58])
+    expect(ids('kalisita')).toEqual([429])
+    expect(ids('TF 雷克顿')).toEqual([])
+  })
+
   it.each(['zh-CN', 'en-US', 'zh-TW'] as const)('maps the actual bundled client-v1 payload in %s without inventing game samples', async (locale) => {
     const payload = JSON.parse(await readFile(new URL(`../fixtures/champions-16.15.2/${locale}.json`, import.meta.url), 'utf8'))
     const result = mapChampionRankings(payload, { locale, dataVersion: '16.15.2' })
