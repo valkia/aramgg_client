@@ -48,7 +48,7 @@
               </div>
               <div class="stat-line">
                 <span>{{ t('augment.winRate') }}</span>
-                <strong>{{ formatAugmentWinRate(augment.winRate) }}</strong>
+                <strong>{{ winratePending && augment.winRate == null ? '--' : formatAugmentWinRate(augment.winRate) }}</strong>
               </div>
             </div>
             <span v-if="!augment.missing" class="recommend-label" :class="getBadgeClass(augment.recommendScore)">
@@ -90,6 +90,7 @@ const visible = ref(false)
 const loading = ref(false)
 const error = ref(null)
 const displayAugments = ref([])
+const winratePending = ref(false)
 const championId = ref(null)
 const unsubscribeEvents = []
 let overlayRequestId = 0
@@ -195,6 +196,7 @@ const logDisplayState = (message, data, details = {}) => {
 const showOverlay = async (data) => {
   console.log('🔧 [FloatingOverlay] showOverlay 被调用:', data)
   const requestId = ++overlayRequestId
+  winratePending.value = data?.winratePending === true
 
   visible.value = true
   loading.value = false
@@ -223,6 +225,17 @@ const showOverlay = async (data) => {
       aug?.winRate,
       aug?.recommendScore,
     ].some(value => value != null && Number.isFinite(Number(value))))
+    const gateStartedAt = data.analysisDiagnostics?.gateStartedAt
+    if (Number.isFinite(gateStartedAt)) {
+      requestAnimationFrame(() => {
+        if (requestId !== overlayRequestId || !visible.value) return
+        logFloatingInfo('first overlay frame ready', {
+          gateToFrameMs: Date.now() - gateStartedAt,
+          hasRecommendationData,
+          winratePending: data.winratePending === true,
+        })
+      })
+    }
     console.log('🔍 [FloatingOverlay] 检查推荐数据:', hasRecommendationData)
 
     if (hasRecommendationData) {
@@ -503,12 +516,10 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 12px rgba(194, 156, 109, 0.75);
 }
 
-.float-fade-enter-active,
 .float-fade-leave-active {
   transition: all 0.3s ease;
 }
 
-.float-fade-enter-from,
 .float-fade-leave-to {
   opacity: 0;
   transform: translateY(-10px);

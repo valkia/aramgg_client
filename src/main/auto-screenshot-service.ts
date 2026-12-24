@@ -9,14 +9,19 @@
  */
 
 import { CAPTURE_THUMBNAIL_SIZE, captureScreenshot } from './screenshot.ts'
+import { captureWindowsGame, stopWindowsGameCapture } from './modules/windows-game-capture.ts'
 import {
+    FULL_OCR_BACKOFF_MS,
     GATE_CAPTURE_THUMBNAIL_SIZE,
+    NATIVE_SELECTION_INTERVAL_MS,
+    nativeCaptureInterval,
     resolveCandidateStreak,
     resolveCaptureStage,
     resolveCaptureModeAfterAnalysis,
     resolveFullOcrBackoffUntil,
     resolveGameflowCaptureInterval,
     resolveGameflowNextCaptureDelay,
+    sampleCaptureCpu,
     shouldQueueFullCapture,
     shouldActivateSelectionCapture,
 } from './auto-screenshot-policy.ts'
@@ -54,7 +59,6 @@ const AUTO_SCREENSHOT_SUMMARY_INTERVAL_MS = 2 * 60 * 1000
 const ANALYSIS_MISS_LOG_INTERVAL_MS = 60 * 1000
 const PARTIAL_OCR_SAVE_INTERVAL_MS = 10000
 const PARTIAL_OCR_MAX_FILES = 60
-const AUGMENT_WINRATE_INLINE_WAIT_MS = 80
 const VISIBLE_AUGMENT_NO_MATCH_GRACE_MS = 1800
 const VISIBLE_AUGMENT_PARTIAL_GRACE_MS = 2500
 const VISIBLE_AUGMENT_NO_MATCH_MISSES_BEFORE_CLEAR = 2
@@ -160,15 +164,6 @@ function getChangedSlots(currentIds = [], previousIds = []) {
     return changed
 }
 
-function wait(ms) {
-    return new Promise(resolve => {
-        const timer = setTimeout(resolve, ms)
-        if (typeof timer.unref === 'function') {
-            timer.unref()
-        }
-    })
-}
-
 function getPayloadAugmentIds(augments = []) {
     return augments
         .filter(augment => augment && !augment.missing)
@@ -218,6 +213,10 @@ class AutoScreenshotService {
         this.minInterval = 200
         this.stableDetectionInterval = null
         this.idleInterval = null
+        this._resetNativeTiming()
+        this.allowLayoutRetry = false
+        this.lastGateConfirmed = false
+        this.selectionTiming = null
         this.captureMode = 'idle'
         this.candidateStreak = 0
         this.pendingFullCapture = false
@@ -300,6 +299,10 @@ class AutoScreenshotService {
         this.tencentCandidateTiming = null
         if (this.enableAnalysis && this.gameflowPhase === 'InProgress') this.tencentSource.start()
         this.controlOwner = owner
+        this._resetNativeTiming()
+        this.allowLayoutRetry = false
+        this.lastGateConfirmed = false
+        this.selectionTiming = null
         this.captureMode = owner === 'gameflow' ? 'idle' : 'manual'
         this.candidateStreak = 0
         this.pendingFullCapture = false
@@ -377,6 +380,8 @@ class AutoScreenshotService {
 
         clearTimeout(this.intervalId)
         this.tencentSource.stop()
+        stopWindowsGameCapture()
+        this._resetNativeTiming()
         this.tencentCaptureRequested = false
         this.tencentCaptureUntil = 0
         this.isRunning = false
@@ -401,6 +406,8 @@ class AutoScreenshotService {
         if (this.isRunning && this.enableAnalysis && phase === 'InProgress') this.tencentSource.start()
         else {
             this.tencentSource.stop()
+            stopWindowsGameCapture()
+            this._resetNativeTiming()
             this.tencentCaptureRequested = false
             this.tencentCaptureUntil = 0
         }
@@ -493,6 +500,7 @@ class AutoScreenshotService {
     }
 
     clearAugmentState(reason = 'gameflow-cleared') {
+        this.selectionTiming = null
         const previousIds = this.lastDetectedAugmentIds
         const ageMs = this.lastDetectedAugmentAt ? Date.now() - this.lastDetectedAugmentAt : null
         this.lastDetectedAugmentIds = []
@@ -556,13 +564,26 @@ class AutoScreenshotService {
         }, delayMs)
     }
 
+    _resetNativeTiming() {
+        this.nativeIdleInterval = null
+        this.nativeFullCaptureMs = null
+        this.captureCpu = null
+        this.nextEarlyConfirmationAt = 0
+    }
+
     _getCurrentCaptureInterval() {
         if (this.controlOwner === 'gameflow') {
-            if (Date.now() < this.tencentCaptureUntil && this.tencentSource.getCandidates()) return Math.min(this.interval, 500)
+            if (this.captureMode === 'idle' && Date.now() < this.tencentCaptureUntil && this.tencentSource.getCandidates()) {
+                return Math.min(this.interval, this.nativeIdleInterval ?? 500, 500)
+            }
+            const activeInterval = this.nativeFullCaptureMs == null || this.lastAnalysisDuration <= 0
+                ? this.interval
+                : nativeCaptureInterval(this.nativeFullCaptureMs + this.lastAnalysisDuration,
+                    this.interval, 'active-selection', this.captureCpu?.busy)
             return resolveGameflowCaptureInterval(
                 this.captureMode,
-                this.interval,
-                this.idleInterval || this.interval
+                activeInterval,
+                this.nativeIdleInterval ?? (this.idleInterval || this.interval)
             )
         }
 
@@ -684,7 +705,14 @@ class AutoScreenshotService {
             const thumbnailSize = stage === 'gate'
                 ? this._getCurrentGateThumbnailSize()
                 : this._getCurrentThumbnailSize()
-            const result = await captureScreenshot({
+            const automatic = this.controlOwner === 'gameflow' && this.gameflowPhase === 'InProgress' && this.enableAnalysis
+            const native = automatic && this.preferScreenCapture
+                ? await captureWindowsGame(thumbnailSize.width, thumbnailSize.height)
+                : null
+            if (!this.isRunning || runId !== this.runId) return { success: false, error: 'capture-stopped' }
+            const result = native ? {
+                success: true, buffer: native, backend: 'win32-gdi', sourceMs: native.readMs, encodeMs: 0,
+            } : await captureScreenshot({
                 preferScreen: this.preferScreenCapture,
                 timeoutMs: this.captureTimeoutMs,
                 thumbnailSize,
@@ -699,6 +727,14 @@ class AutoScreenshotService {
 
             const endTime = performance.now()
             const captureTimeMs = endTime - startTime
+            const nativeCapture = automatic && result.success && (native || result.backend === 'screen-capture-kit')
+            this.captureCpu = nativeCapture ? sampleCaptureCpu(this.captureCpu) : null
+            this.nativeFullCaptureMs = stage === 'full' && native ? captureTimeMs : null
+            if (stage === 'gate') {
+                this.nativeIdleInterval = nativeCapture
+                    ? nativeCaptureInterval(captureTimeMs, this.idleInterval || this.interval, 'idle', this.captureCpu.busy)
+                    : null
+            }
 
             if (result.success) {
                 this.screenshotCount++
@@ -711,6 +747,7 @@ class AutoScreenshotService {
                 if (!this.firstCaptureLogged) {
                     this.firstCaptureLogged = true
                     logger.info('Auto screenshot first capture completed', {
+                        backend: result.backend, sourceMs: result.sourceMs, encodeMs: result.encodeMs,
                         captureTimeMs: Number(captureTimeMs.toFixed(1)),
                         sinceStartMs: this.startedAt ? Date.now() - this.startedAt : 0,
                         preferScreenCapture: this.preferScreenCapture,
@@ -720,6 +757,7 @@ class AutoScreenshotService {
                     })
                 } else if (captureTimeMs > 1000) {
                     logger.warn('Auto screenshot slow capture', {
+                        backend: result.backend, sourceMs: result.sourceMs, encodeMs: result.encodeMs,
                         captureTimeMs: Number(captureTimeMs.toFixed(1)),
                         screenshotCount: this.screenshotCount,
                         preferScreenCapture: this.preferScreenCapture,
@@ -730,7 +768,23 @@ class AutoScreenshotService {
                 if (stage === 'gate') {
                     this.gateScreenshotCount++
                     if (this.enableAnalysis && this.isAnalysisAllowedByGameflow()) {
-                        await this._analyzeGateScreenshot(result.buffer, runId)
+                        await this._analyzeGateScreenshot(result.buffer, runId, {
+                            startTime, backend: result.backend, gateCaptureMs: Math.round(captureTimeMs),
+                        })
+                        if (nativeCapture && this._isCurrentAnalysisRun(runId) && this.captureCpu) {
+                            const workMs = performance.now() - startTime
+                            this.nativeIdleInterval = nativeCaptureInterval(
+                                workMs, this.idleInterval || this.interval, 'idle', this.captureCpu.busy)
+                            // A weak first frame still needs a second small frame. Bound
+                            // the extra work even when HUD elements flicker repeatedly.
+                            const now = Date.now()
+                            if (native && this.captureMode === 'idle' && this.candidateStreak === 1 &&
+                                !this.pendingFullCapture && now >= this.fullOcrCooldownUntil &&
+                                now >= this.nextEarlyConfirmationAt && workMs <= 80) {
+                                this.nativeIdleInterval = NATIVE_SELECTION_INTERVAL_MS
+                                this.nextEarlyConfirmationAt = now + FULL_OCR_BACKOFF_MS
+                            }
+                        }
                     }
                 } else {
                     if (this.controlOwner === 'gameflow') {
@@ -739,6 +793,7 @@ class AutoScreenshotService {
                 }
 
                 if (stage !== 'gate' && this.enableAnalysis) {
+                    if (this.selectionTiming) this.selectionTiming.fullCaptureMs = Math.round(captureTimeMs)
                     this._queueAnalysis(result.buffer)
                 }
 
@@ -768,7 +823,7 @@ class AutoScreenshotService {
      * 分析小尺寸门禁帧，只判断是否像海克斯选择界面。
      * @private
      */
-    async _analyzeGateScreenshot(imageBuffer, runId = this.runId) {
+    async _analyzeGateScreenshot(imageBuffer, runId = this.runId, timing = null) {
         try {
             const gateResult = await analyzeScreenshotGate(imageBuffer)
             if (!this._isCurrentAnalysisRun(runId)) {
@@ -779,6 +834,7 @@ class AutoScreenshotService {
                 return
             }
             if (!gateResult.success) {
+                this.selectionTiming = null
                 logger.debug('Augment selection gate analysis failed', {
                     error: gateResult.error,
                 })
@@ -789,6 +845,8 @@ class AutoScreenshotService {
 
             const gateLikely = gateResult.likely === true
             const rerollVisible = gateResult.rerollVisible === true
+            if (!gateLikely || !rerollVisible) this.selectionTiming = null
+            else if (!this.selectionTiming && !this.lastDetectedAugmentIds.length) this.selectionTiming = timing
             const candidates = this.tencentSource.getCandidates()
             if (candidates) {
                 if (isGameDiagnosticsEnabled()) logger.debug('[tencent augments]', { event: 'visibility-checked', likely: gateLikely,
@@ -807,11 +865,22 @@ class AutoScreenshotService {
                 rerollVisible,
                 currentStreak: this.candidateStreak,
             })
+            // 腾讯候选与小图槽位不一致时仍需连续确认，避免动画帧触发错误布局。
+            const confirmedLayout = !candidates && gateResult.confirmedLayout === true
+            // 弱候选的高清帧连标题或按钮都没有时，真正的选卡界面可提前再试一次。
+            if (this.allowLayoutRetry && confirmedLayout && this.candidateStreak > 0 && this.nativeIdleInterval) {
+                this.fullOcrCooldownUntil = 0
+            }
             this.pendingFullCapture = shouldQueueFullCapture({
                 candidateStreak: this.candidateStreak,
+                confirmedLayout,
                 fullOcrCooldownUntil: this.fullOcrCooldownUntil,
                 now: Date.now(),
             })
+            if (this.pendingFullCapture) {
+                this.allowLayoutRetry = false
+                this.lastGateConfirmed = confirmedLayout
+            }
             if (this.pendingFullCapture && candidates && candidates.length !== gateResult.slotCount) {
                 logger.info('[tencent augments] checking full-size frame after slot count mismatch', {
                     candidateCount: candidates.length, gateSlotCount: gateResult.slotCount,
@@ -822,6 +891,7 @@ class AutoScreenshotService {
                 runId,
                 likely: gateLikely,
                 rerollVisible,
+                confirmedLayout: gateResult.confirmedLayout,
                 candidateStreak: this.candidateStreak,
                 pendingFullCapture: this.pendingFullCapture,
                 durationMs: gateResult.durationMs,
@@ -840,7 +910,9 @@ class AutoScreenshotService {
      * 进入完整 OCR 冷却，避免对普通 HUD 反复执行 PaddleOCR。
      * @private
      */
-    _enterFullOcrBackoff(reason) {
+    _enterFullOcrBackoff(reason, skippedBeforeOcr = false) {
+        this.selectionTiming = null
+        this.allowLayoutRetry = skippedBeforeOcr && !this.lastGateConfirmed
         this.fullOcrCooldownUntil = resolveFullOcrBackoffUntil()
         this.candidateStreak = 0
         this.pendingFullCapture = false
@@ -850,9 +922,9 @@ class AutoScreenshotService {
         })
     }
 
-    _returnToGateAfterFullOcrMiss(reason) {
+    _returnToGateAfterFullOcrMiss(reason, skippedBeforeOcr = false) {
         if (this.controlOwner === 'gameflow' && this.captureMode === 'idle') {
-            this._enterFullOcrBackoff(reason)
+            this._enterFullOcrBackoff(reason, skippedBeforeOcr)
         }
     }
 
@@ -966,6 +1038,12 @@ class AutoScreenshotService {
                 return  // 分析失败，不继续处理
             }
 
+            this.lastAnalysisDuration = analysisDuration
+            if (this.selectionTiming) {
+                this.selectionTiming.analysisMs = Math.round(analysisDuration)
+                this.selectionTiming.directTitles = analysisResult.analysis.augmentGate?.directTitles || 0
+                this.selectionTiming.reusedTitles = analysisResult.analysis.augmentGate?.reusedTitles || 0
+            }
             const { slotCount, cardCount, confidence, isAugmentPhase, augments } = analysisResult.analysis
             const hasVisibleAugments = this.lastDetectedAugmentIds.length > 0
             const sameLayout = this.lastDetectedAugments.length === slotCount
@@ -984,8 +1062,10 @@ class AutoScreenshotService {
                 hasVisibleAugments,
             }), confirmedSelectionUi ? 'confirmed-selection-ui' : 'selection-ui-not-confirmed')
             if (!confirmedSelectionUi && !hasVisibleAugments) {
+                const skipped = analysisResult.analysis.augmentGate?.ocrSkippedReason
                 this._returnToGateAfterFullOcrMiss(
-                    cardCount === 0 ? 'no-augments-detected' : 'selection-ui-not-confirmed'
+                    cardCount === 0 ? 'no-augments-detected' : 'selection-ui-not-confirmed',
+                    skipped === 'no-likely-title-activity' || skipped === 'no-visible-reroll-buttons'
                 )
             }
 
@@ -1356,7 +1436,13 @@ class AutoScreenshotService {
         void (async () => {
             try {
                 await fs.ensureDir(dir)
-                await fs.writeFile(filePath, imageBuffer)
+                if (Buffer.isBuffer(imageBuffer)) {
+                    await fs.writeFile(filePath, imageBuffer)
+                } else {
+                    const { default: sharp } = await import('sharp')
+                    const { buffer, width, height, channels } = imageBuffer
+                    await sharp(buffer, { raw: { width, height, channels } }).png().toFile(filePath)
+                }
                 if (!this._isCurrentAnalysisRun(runId)) {
                     return
                 }
@@ -1565,6 +1651,13 @@ class AutoScreenshotService {
                 })
             }
 
+            if (sentToOverlay && this.selectionTiming) {
+                const { startTime, ...stages } = this.selectionTiming
+                this.selectionTiming = null
+                logger.info('Augment first overlay notification', {
+                    ...stages, windowReadyWaitMs, gateStartToSendMs: Math.round(performance.now() - startTime),
+                })
+            }
             logger.debug('Augment detection notification sent', {
                 championId: winrateData.championId || null,
                 augmentIds: winrateData.augments.map(augment => augment.id),
@@ -1619,6 +1712,8 @@ class AutoScreenshotService {
                 analysisConfidence: analysisResult.analysis.confidence,
                 partialUpdate: analysisResult.analysis.partialUpdate === true,
                 analysisDiagnostics: {
+                    gateStartedAt: this.selectionTiming
+                        ? Date.now() - Math.round(performance.now() - this.selectionTiming.startTime) : null,
                     slots: summarizeSlotDiagnostics(analysisResult.analysis.slotDiagnostics || []),
                     rerollButtons: summarizeRerollButtons(analysisResult.analysis.rerollButtons),
                     gate: summarizeAugmentGate(analysisResult.analysis.augmentGate),
@@ -1635,11 +1730,13 @@ class AutoScreenshotService {
                 return
             }
 
-            const timeoutToken = Symbol('augment-winrate-timeout')
+            // A cached lookup can finish in this turn. Do not hold the first
+            // overlay for disk I/O, and never let pending overwrite late stats.
+            const timeoutToken = Symbol('augment-winrate-pending')
             const enrichPromise = this._loadAugmentWinratePayload(baseWinrateData)
             const quickPayload = await Promise.race([
                 enrichPromise,
-                wait(AUGMENT_WINRATE_INLINE_WAIT_MS).then(() => timeoutToken),
+                new Promise(resolve => setImmediate(() => resolve(timeoutToken))),
             ])
             if (!this._isCurrentAnalysisRun(runId)) {
                 return
@@ -1650,7 +1747,7 @@ class AutoScreenshotService {
                 return
             }
 
-            this._sendAugmentDetectedPayload({
+            await this._sendAugmentDetectedPayload({
                 ...baseWinrateData,
                 winratePending: true,
             }, 'main-winrate-pending', runId)
@@ -1914,6 +2011,8 @@ class AutoScreenshotService {
             if (this.isRunning && this.enableAnalysis && this.gameflowPhase === 'InProgress') this.tencentSource.start()
             else {
                 this.tencentSource.stop()
+                stopWindowsGameCapture()
+                this._resetNativeTiming()
                 this.tencentCaptureRequested = false
                 this.tencentCaptureUntil = 0
             }
@@ -1958,6 +2057,9 @@ class AutoScreenshotService {
             captureMode: this.captureMode,
             thumbnailSize: this._getCurrentThumbnailSize(),
             activeInterval: this._getCurrentCaptureInterval(),
+            systemCpuPercent: this.captureCpu?.utilization == null
+                ? null : Math.round(this.captureCpu.utilization * 100),
+            cpuBackoff: this.captureCpu?.busy === true,
             lastAnalysisDuration: parseFloat(this.lastAnalysisDuration.toFixed(2)),
         }
     }
@@ -2010,6 +2112,10 @@ class AutoScreenshotService {
         this.pendingAnalysisBuffer = null
         this.stableDetectionInterval = null
         this.idleInterval = null
+        this._resetNativeTiming()
+        this.allowLayoutRetry = false
+        this.lastGateConfirmed = false
+        this.selectionTiming = null
         this.captureMode = 'idle'
         this.candidateStreak = 0
         this.pendingFullCapture = false

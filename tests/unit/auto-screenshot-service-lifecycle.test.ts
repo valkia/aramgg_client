@@ -6,10 +6,13 @@ const mocks = vi.hoisted(() => ({
   onTencentSelection: null as null | ((details: { at: number; index: number; key: string | null; id: number | null }) => void),
   onTencentCandidates: null as null | ((timing: { observedAt: number; receivedAt: number }) => void),
   captureScreenshot: vi.fn(),
+  captureWindowsGame: vi.fn(),
+  stopWindowsGameCapture: vi.fn(),
   analyzeScreenshot: vi.fn(),
   analyzeScreenshotGate: vi.fn(),
   warmupImageAnalyzer: vi.fn(),
   prepareWindows: vi.fn(),
+  getPreference: vi.fn((): number | null => null),
   windows: [] as any[],
   logger: {
     debug: vi.fn(),
@@ -31,6 +34,11 @@ vi.mock('../../src/main/services/augments/tencent-augment-runtime.ts', () => ({
 vi.mock('../../src/main/screenshot.ts', () => ({
   CAPTURE_THUMBNAIL_SIZE: { width: 1280, height: 720 },
   captureScreenshot: mocks.captureScreenshot,
+}))
+
+vi.mock('../../src/main/modules/windows-game-capture.ts', () => ({
+  captureWindowsGame: mocks.captureWindowsGame,
+  stopWindowsGameCapture: mocks.stopWindowsGameCapture,
 }))
 
 vi.mock('../../src/main/image-analyzer.ts', () => ({
@@ -67,7 +75,7 @@ vi.mock('../../src/main/modules/overlay-window-state.ts', () => ({
   shouldRaiseOverlayWindow: vi.fn(() => false),
 }))
 vi.mock('../../src/main/modules/app-store.ts', () => ({
-  default: { get: vi.fn(() => null) },
+  default: { get: mocks.getPreference },
 }))
 vi.mock('../../src/main/modules/app-paths.ts', () => ({
   getPartialOcrScreenshotDir: vi.fn(() => '/tmp/aramgg-client-ocr-test'),
@@ -106,6 +114,8 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     vi.clearAllMocks()
     vi.stubEnv('ARAMGG_GAME_DIAGNOSTICS', undefined)
     mocks.tencentSource.getCandidates.mockReturnValue(null)
+    mocks.getPreference.mockReturnValue(null)
+    mocks.captureWindowsGame.mockResolvedValue(null)
     mocks.windows.length = 0
     mocks.prepareWindows.mockResolvedValue([])
   })
@@ -193,6 +203,203 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     expect(clear).toHaveBeenCalledTimes(1)
     expect(service.lastDetectedAugmentIds).toEqual([])
     expect(service.captureMode).toBe('idle')
+  })
+
+  it.each([
+    { busy: false, gate: 60, check: 15, capture: 100, ocr: 852, cadence: 300, active: 500 },
+    { busy: false, gate: 8, check: 4, capture: 12, ocr: 38, cadence: 250, active: 200 },
+    { busy: false, gate: 8, check: 4, capture: 10, ocr: 15, cadence: 250, active: 120 },
+    { busy: true, gate: 8, check: 4, capture: 12, ocr: 38, cadence: 333, active: 500 },
+    { busy: true, gate: 60, check: 15, capture: 100, ocr: 852, cadence: 333, active: 500 },
+    { busy: true, gate: 60, check: 15, capture: 100, ocr: 852, cadence: 333, active: 500, weak: true },
+  ])('首轮识别时限，OCR $ocr ms，高负载 $busy，弱候选 $weak', async ({ busy, gate, check, capture, ocr, cadence, active, weak = false }) => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.pendingFullCapture = false
+    service.candidateStreak = 0
+    service.preferScreenCapture = true
+    service.captureCpu = { at: performance.now(), busy, utilization: busy ? 0.9 : 0.5, idle: 100, total: 1000 }
+    const start = Date.now()
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+    mocks.captureWindowsGame.mockImplementation(async (width: number) => {
+      const empty = Date.now() === start
+      await wait(width === 640 ? gate : capture)
+      return { width, empty }
+    })
+    mocks.analyzeScreenshotGate.mockImplementation(async frame => {
+      await wait(check)
+      return { success: true, likely: !frame.empty, rerollVisible: !frame.empty, confirmedLayout: !frame.empty && !weak }
+    })
+    mocks.analyzeScreenshot.mockImplementation(async () => {
+      await wait(ocr)
+      return { success: true, timestamp: Date.now(), analysis: {
+        slotCount: 3, cardCount: 3, augments: [{ id: 1 }, { id: 2 }, { id: 3 }],
+        isAugmentPhase: true, confidence: 1,
+        augmentGate: { titleActivity: { likely: true }, rerollButtons: { visible: true } },
+      } }
+    })
+    mocks.getPreference.mockReturnValue(1)
+    vi.spyOn(service, '_loadAugmentWinratePayload').mockImplementation(async data => {
+      await wait(500)
+      return { ...data, winrateInMain: true, winratePending: false }
+    })
+    const sent: number[] = []
+    const pending: boolean[] = []
+    mocks.windows.push({
+      isDestroyed: () => false,
+      webContents: { getURL: () => 'app://local/floating-overlay', send: (_, payload) => {
+        sent.push(Date.now() - start)
+        pending.push(payload.winratePending)
+      } },
+    })
+    service._scheduleNextCapture(0, service.runId)
+    const expected = cadence + (weak ? 120 : 0) + gate + check + capture + ocr
+    await vi.advanceTimersByTimeAsync(expected + 5)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toBeLessThanOrEqual(expected + 5)
+    expect(sent[0]).toBeLessThan(1500)
+    expect(pending).toEqual([true])
+    expect(mocks.logger.info).toHaveBeenCalledWith('Augment first overlay notification', expect.objectContaining({
+      gateCaptureMs: gate, fullCaptureMs: capture, analysisMs: ocr, gateStartToSendMs: sent[0] - cadence,
+    }))
+    expect(mocks.captureWindowsGame.mock.calls.map(([width]) => width)).toEqual(
+      weak ? [640, 640, 640, 1024] : [640, 640, 1024])
+    expect(mocks.captureScreenshot).not.toHaveBeenCalled()
+    expect(service._getCurrentCaptureInterval()).toBe(active)
+    expect(service.getConfig().cpuBackoff).toBe(busy)
+    expect(service.getConfig().systemCpuPercent).toBe(busy ? 90 : 50)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(pending).toEqual([true, false])
+    service.stop()
+    expect(service.getConfig().systemCpuPercent).toBeNull()
+    expect(mocks.stopWindowsGameCapture).toHaveBeenCalled()
+  })
+
+  it('整机高负载时腾讯新候选仍立即唤醒小图检查，无需 OCR', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.preferScreenCapture = true
+    service.pendingFullCapture = false
+    service.captureCpu = { at: performance.now(), busy: true, utilization: 0.95, idle: 50, total: 1000 }
+    mocks.captureWindowsGame.mockResolvedValue({ width: 640, height: 360 })
+    mocks.tencentSource.getCandidates.mockReturnValue([1, 2, 3].map(id => ({ id })))
+    mocks.analyzeScreenshotGate.mockResolvedValue({ success: true, likely: true, rerollVisible: true, slotCount: 3 })
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+    service._scheduleNextCapture(333, service.runId)
+    mocks.onTencentCandidates!({ observedAt: Date.now(), receivedAt: Date.now() })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.captureWindowsGame).toHaveBeenCalledExactlyOnceWith(640, 360)
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledOnce()
+    expect(service._getCurrentCaptureInterval()).toBe(500)
+  })
+
+  it('弱信号闪烁时四秒内只提前复查一次，冷却中不加速', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.pendingFullCapture = false
+    service.candidateStreak = 0
+    service.preferScreenCapture = true
+    mocks.captureWindowsGame.mockResolvedValue({ width: 640, height: 360 })
+    const check = async (visible: boolean) => {
+      mocks.analyzeScreenshotGate.mockResolvedValueOnce({
+        success: true, likely: visible, rerollVisible: visible, confirmedLayout: false,
+      })
+      await service._captureScreenshot()
+      return service._getCurrentCaptureInterval()
+    }
+    expect(await check(true)).toBe(120)
+    expect(await check(false)).toBe(250)
+    expect(await check(true)).toBe(250)
+    expect(await check(false)).toBe(250)
+    await vi.advanceTimersByTimeAsync(4000)
+    service.captureCpu = null
+    service.fullOcrCooldownUntil = Date.now() + 1000
+    expect(await check(true)).toBe(250)
+    expect(await check(false)).toBe(250)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await check(true)).toBe(120)
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+
+  it('快照不可用时退回原截图频率，避免反复请求桌面缩略图', async () => {
+    const service = createRunningIdleService()
+    service.preferScreenCapture = true
+    service.pendingFullCapture = false
+    service.idleInterval = 1500
+    service.nativeIdleInterval = 250
+    mocks.captureScreenshot.mockResolvedValueOnce({ success: true, buffer: Buffer.from('fallback'), backend: 'desktop-capturer' })
+    mocks.analyzeScreenshotGate.mockResolvedValueOnce({ success: true, likely: false, rerollVisible: false })
+    await service._captureScreenshot()
+    expect(mocks.captureScreenshot).toHaveBeenCalledOnce()
+    expect(service._getCurrentCaptureInterval()).toBe(1500)
+  })
+
+  it('弱候选未进入文字识别时允许新卡框提前重试一次，强候选失败后保持冷却', async () => {
+    const service = createRunningIdleService()
+    service.nativeIdleInterval = 250
+    mocks.analyzeScreenshot.mockResolvedValue({ success: true, analysis: {
+      slotCount: 3, cardCount: 0, augments: [], augmentGate: { ocrSkippedReason: 'no-visible-reroll-buttons' },
+    } })
+    const frame = Buffer.from('gate')
+    await service._analyzeScreenshot(frame)
+    expect(service.fullOcrCooldownUntil).toBeGreaterThan(Date.now())
+    mocks.analyzeScreenshotGate.mockResolvedValue({ success: true, likely: true, rerollVisible: true, confirmedLayout: true })
+    await service._analyzeGateScreenshot(frame)
+    expect(service.pendingFullCapture).toBe(true)
+    await service._analyzeScreenshot(frame)
+    await service._analyzeGateScreenshot(frame)
+    expect(service.pendingFullCapture).toBe(false)
+    expect(service.fullOcrCooldownUntil).toBeGreaterThan(Date.now())
+  })
+
+  it('无日志候选时，卡框、标题与重投按钮齐全的首帧立即触发高清 OCR', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.pendingFullCapture = false
+    service.candidateStreak = 0
+    const full = Buffer.from('full')
+    mocks.captureScreenshot.mockResolvedValueOnce({ success: true, buffer: Buffer.from('gate') })
+      .mockResolvedValueOnce({ success: true, buffer: full })
+    mocks.analyzeScreenshotGate.mockResolvedValue({
+      success: true, likely: true, rerollVisible: true, confirmedLayout: true, slotCount: 3,
+    })
+    mocks.analyzeScreenshot.mockResolvedValue({ success: false })
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+
+    service._scheduleNextCapture(0, service.runId)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(mocks.captureScreenshot.mock.calls.map(([options]) => options.thumbnailSize.width)).toEqual([640, 1024])
+    expect(mocks.analyzeScreenshot).toHaveBeenCalledExactlyOnceWith(full)
+    expect(notify).not.toHaveBeenCalled()
+    expect(service.fullOcrCooldownUntil).toBeGreaterThan(Date.now())
+    await service._analyzeGateScreenshot(Buffer.from('same-gate'))
+    expectNextCaptureToUseGate(service)
+    expect(service.pendingFullCapture).toBe(false)
+  })
+
+  it('普通候选仍要连续两帧，按钮消失会重新计数', async () => {
+    const service = createRunningIdleService()
+    service.pendingFullCapture = false
+    service.candidateStreak = 0
+    const gate = { success: true, likely: true, rerollVisible: true, confirmedLayout: false }
+    const check = async result => {
+      mocks.analyzeScreenshotGate.mockResolvedValueOnce(result)
+      await service._analyzeGateScreenshot(Buffer.from('gate'))
+      return service.pendingFullCapture
+    }
+    expect(await check(gate)).toBe(false)
+    expect(await check({ ...gate, rerollVisible: false })).toBe(false)
+    expect(await check(gate)).toBe(false)
+    expect(await check(gate)).toBe(true)
   })
 
   it('wakes the idle timer and uses one small visibility frame despite the OCR cooldown', async () => {
@@ -305,7 +512,7 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     const full = Buffer.from('full')
     const smallSlotCount = nativeCount === 4 ? 3 : 4
     mocks.analyzeScreenshotGate.mockImplementation(async frame => ({
-      success: true, likely: true, rerollVisible: true, slotCount: frame === small ? smallSlotCount : 4,
+      success: true, likely: true, rerollVisible: true, confirmedLayout: true, slotCount: frame === small ? smallSlotCount : 4,
     }))
     mocks.captureScreenshot.mockImplementation(async ({ thumbnailSize }) =>
       ({ success: true, buffer: thumbnailSize.width === 640 ? small : full }))

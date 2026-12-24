@@ -190,6 +190,7 @@ export const captureScreenshot = async (options: CaptureScreenshotOptions = {}) 
                 }
                 return {
                     success: true, buffer: native.buffer, timestamp,
+                    backend: 'screen-capture-kit' as const,
                     hasLolWindow: true, captureMode: 'window' as const,
                     windowName: native.windowName, width: native.width, height: native.height,
                 }
@@ -201,6 +202,7 @@ export const captureScreenshot = async (options: CaptureScreenshotOptions = {}) 
             : ['window', 'screen']
 
         // 获取所有窗口和屏幕源
+        const sourceStart = performance.now()
         const sources = await withTimeout(
             desktopCapturer.getSources({
                 types: sourceTypes,
@@ -209,6 +211,7 @@ export const captureScreenshot = async (options: CaptureScreenshotOptions = {}) 
             timeoutMs,
             `desktopCapturer.getSources(${sourceTypes.join(',')})`
         )
+        const sourceMs = Math.round(performance.now() - sourceStart)
 
         // 查找游戏窗口
         const gameWindow = preferScreen ? null : findGameWindow(sources)
@@ -237,7 +240,9 @@ export const captureScreenshot = async (options: CaptureScreenshotOptions = {}) 
         }
 
         // 转换为 PNG Buffer（内存中，不保存到文件）
+        const encodeStart = performance.now()
         const pngBuffer = screenshot.toPNG()
+        const encodeMs = Math.round(performance.now() - encodeStart)
         const hasLolWindow = !!gameWindow
         const size = screenshot.getSize()
         const sourceName = gameWindow?.name || captureSource.name || 'screen'
@@ -259,6 +264,8 @@ export const captureScreenshot = async (options: CaptureScreenshotOptions = {}) 
         return {
             success: true,
             buffer: pngBuffer,
+            backend: 'desktop-capturer' as const,
+            sourceMs, encodeMs,
             timestamp,
             hasLolWindow,
             captureMode,

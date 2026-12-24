@@ -224,7 +224,7 @@
                   </div>
                   <div class="augment-rate">
                     <small>{{ t('augment.winRate') }}</small>
-                    <strong>{{ formatAugmentWinRate(augment.winRate) }}</strong>
+                    <strong>{{ augment.winratePending ? '--' : formatAugmentWinRate(augment.winRate) }}</strong>
                   </div>
                 </div>
               </div>
@@ -887,7 +887,8 @@ const selectRarity = (key) => {
   hideAugmentTooltip()
 }
 
-const mapIncomingAugmentsForFallback = (augments = []) => augments.map(aug => ({
+const mapIncomingAugmentsForFallback = (augments = [], winratePending = false) => augments.map(aug => ({
+  winratePending,
   augmentId: aug.augmentId || aug.id,
   id: aug.id || aug.augmentId,
   name: aug.name || t('augment.unknownAugment'),
@@ -1079,7 +1080,10 @@ const showOverlay = async (data) => {
   buildData.value = null
   itemsData.value = {}
   championLinks.value = {}
-  displayAugments.value = []
+  // Keep the detected slots visible while the full champion list loads.
+  displayAugments.value = isSidePanel.value && data?.dataSource === 'auto-analysis'
+    ? mapIncomingAugmentsForFallback((data.augments || []).filter(aug => !aug.missing), data.winratePending === true)
+    : []
   if (shouldResetSelection) {
     resetOverlaySelection()
   } else {
@@ -1518,12 +1522,12 @@ defineExpose({
   -webkit-font-smoothing: antialiased;
 }
 
-.overlay-fade-enter-active,
+.overlay-fade-enter-active:not(.side-panel-mode),
 .overlay-fade-leave-active {
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-.overlay-fade-enter-from,
+.overlay-fade-enter-from:not(.side-panel-mode),
 .overlay-fade-leave-to {
   opacity: 0;
   transform: translate(-50%, -50%) scale(0.95);
@@ -1758,6 +1762,10 @@ defineExpose({
 
 .tab-panel {
   animation: fadeIn 0.3s ease;
+}
+
+.side-panel-mode .tab-panel {
+  animation: none;
 }
 
 @keyframes fadeIn {
@@ -2153,7 +2161,6 @@ defineExpose({
   box-shadow: 0 20px 58px rgba(0, 0, 0, 0.34);
 }
 
-.augment-overlay.side-panel-mode.overlay-fade-enter-from,
 .augment-overlay.side-panel-mode.overlay-fade-leave-to {
   opacity: 0;
   transform: translateX(16px);

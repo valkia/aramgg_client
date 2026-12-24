@@ -5,18 +5,47 @@ import {
   GAMEFLOW_ACTIVE_CAPTURE_INTERVAL_MS,
   GAMEFLOW_CAPTURE_THUMBNAIL_SIZE,
   GAMEFLOW_IDLE_CAPTURE_INTERVAL_MS,
+  nativeCaptureInterval,
   resolveCandidateStreak,
   resolveCaptureStage,
   resolveCaptureModeAfterAnalysis,
   resolveFullOcrBackoffUntil,
   resolveGameflowCaptureInterval,
   resolveGameflowNextCaptureDelay,
+  sampleCaptureCpu,
   SELECTION_CANDIDATE_STREAK_THRESHOLD,
   shouldQueueFullCapture,
   shouldActivateSelectionCapture,
 } from '../../src/main/auto-screenshot-policy.ts'
 
 describe('automatic screenshot policy', () => {
+  it('bounds native polling on fast frames and backs off on slow displays', () => {
+    expect(nativeCaptureInterval(15, 1500, 'idle')).toBe(250)
+    expect(nativeCaptureInterval(120, 1500, 'idle')).toBe(480)
+    expect(nativeCaptureInterval(1000, 1500, 'idle')).toBe(1500)
+    expect(nativeCaptureInterval(20, 500, 'active-selection')).toBe(120)
+    expect(nativeCaptureInterval(250, 500, 'active-selection')).toBe(500)
+    expect(nativeCaptureInterval(10, 1500, 'idle', true)).toBe(333)
+    expect(nativeCaptureInterval(10, 500, 'active-selection', true)).toBe(500)
+  })
+
+  it('samples system CPU sparingly and waits for load to subside before speeding up', () => {
+    const cpu = (idle: number, user: number) => () => [
+      { model: 'test', speed: 0, times: { idle, user, sys: 0, irq: 0, nice: 0 } },
+    ]
+    const first = sampleCaptureCpu(null, 0, cpu(200, 800))
+    expect(first.utilization).toBeNull()
+    expect(sampleCaptureCpu(first, 1999, cpu(200, 1800))).toBe(first)
+    const busy = sampleCaptureCpu(first, 2000, cpu(350, 1650))
+    expect(busy.busy).toBe(true)
+    const steady = sampleCaptureCpu(busy, 4000, cpu(550, 2450))
+    expect(steady.busy).toBe(true)
+    const cool = sampleCaptureCpu(steady, 6000, cpu(850, 3150))
+    expect(cool.busy).toBe(false)
+    expect(sampleCaptureCpu(cool, 8000, cpu(1050, 3950)).busy).toBe(false)
+    expect(sampleCaptureCpu(busy, 4000, () => { throw Error('unavailable') }).utilization).toBeNull()
+  })
+
   it('uses the reduced automatic thumbnail and adaptive intervals', () => {
     expect(GAMEFLOW_CAPTURE_THUMBNAIL_SIZE).toEqual({ width: 1024, height: 576 })
     expect(resolveGameflowCaptureInterval('idle')).toBe(GAMEFLOW_IDLE_CAPTURE_INTERVAL_MS)

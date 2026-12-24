@@ -1,4 +1,5 @@
 import sharp from 'sharp'
+import type { InferenceSession } from 'onnxruntime-node'
 
 type TitleRow = { top: number, bottom: number }
 interface TitleStack {
@@ -42,27 +43,32 @@ function locateTitle({ buffer, width, channels }: TitleStack, row: TitleRow) {
 function decodeTitle(scores: Float32Array, characters: string[]) {
     let previous = 0
     let text = ''
+    let count = 0
+    let score = 0
     for (let offset = 0; offset < scores.length; offset += characters.length) {
         let index = 0
         for (let i = 1; i < characters.length; i++) {
             if (scores[offset + i] > scores[offset + index]) index = i
         }
         // CTC blank separates adjacent identical syllables.
-        if (index !== 0 && index !== previous) text += characters[index]
+        if (index !== 0 && index !== previous) {
+            text += characters[index]
+            score += scores[offset + index]
+            count++
+        }
         previous = index
     }
-    return text.trim()
+    return { text: text.trim(), confidence: count ? score / count : 0 }
 }
 
-export async function createKoreanTitleRecognizer(modelPath: string, dictionary: string[]) {
-    const ort = await import('onnxruntime-node')
-    const session = await ort.InferenceSession.create(modelPath, { intraOpNumThreads: 2, logSeverityLevel: 3 })
-    // Paddle's Korean model appends a space after the configured character list.
+// Both bundled PP-OCRv5 recognition models append a space after the dictionary.
+// The caller owns the session, which may be shared with the detector pipeline.
+export function createTitleReader(ort: typeof import('onnxruntime-node'), session: InferenceSession, dictionary: string[]) {
     const characters = [...dictionary, ' ']
 
     async function readRow(stack: TitleStack, row: TitleRow) {
         const box = locateTitle(stack, row)
-        if (!box) return ''
+        if (!box) return { text: '', confidence: 0 }
         const height = 48
         const width = Math.max(8, Math.min(960, Math.round(height * box.width / box.height)))
         const rgb = await sharp(stack.buffer, {
@@ -79,15 +85,22 @@ export async function createKoreanTitleRecognizer(modelPath: string, dictionary:
         const result = await session.run({ [session.inputNames[0]]: input })
         const output = result[session.outputNames[0]]
         if (!(output.data instanceof Float32Array) || output.dims[2] !== characters.length) {
-            throw new Error(`Unexpected Korean PP-OCRv5 output ${output.dims.join('x')} for dictionary size ${characters.length}`)
+            throw new Error(`Unexpected PP-OCRv5 output ${output.dims.join('x')} for dictionary size ${characters.length}`)
         }
         return decodeTitle(output.data, characters)
     }
 
+    return readRow
+}
+
+export async function createKoreanTitleRecognizer(modelPath: string, dictionary: string[]) {
+    const ort = await import('onnxruntime-node')
+    const session = await ort.InferenceSession.create(modelPath, { intraOpNumThreads: 2, logSeverityLevel: 3 })
+    const readRow = createTitleReader(ort, session, dictionary)
     return {
         async recognize(stack: TitleStack) {
             const texts: string[] = []
-            for (const row of stack.rowBounds) texts.push(await readRow(stack, row))
+            for (const row of stack.rowBounds) texts.push((await readRow(stack, row)).text)
             return texts
         },
         destroy: () => session.release(),

@@ -40,7 +40,7 @@ async function seedFixtureData(manifest) {
         ]))
     ).values()]
 
-    for (const locale of ['zh-CN', 'en-US', 'zh-TW', 'ko-KR']) {
+    for (const locale of ['zh-CN', 'en-US', 'zh-TW', 'zh-MY', 'ko-KR']) {
         const pointerName = locale === 'zh-CN' ? 'current.json' : `current.${locale}.json`
         const versionDir = locale === 'zh-CN'
             ? path.join(dataRoot, 'versions', dataVersion)
@@ -118,6 +118,12 @@ async function assertFixtureResult(analyzeScreenshot, input, sample, variant) {
         names: namesOf(result.analysis.augments),
         durationMs: result.metadata.analysisDurationMs,
     }))
+    return result.analysis
+}
+
+async function rgbaFrame(input, width, height) {
+    const buffer = await sharp(input).resize(width, height, { fit: 'fill' }).ensureAlpha().raw().toBuffer()
+    return { buffer, width, height, channels: 4 }
 }
 
 async function assertGateResult(analyzeScreenshotGate, input, sample, variant) {
@@ -125,6 +131,16 @@ async function assertGateResult(analyzeScreenshotGate, input, sample, variant) {
 
     assert.equal(result.success, true, `${sample.file} (${variant}): gate analysis should succeed`)
     assert.equal(result.slotCount, sample.expectedSlotCount ?? 3, `${sample.file} (${variant}): gate layout size`)
+    assert.equal(result.confirmedLayout, sample.expectedCardCount >= 3,
+        `${sample.file} (${variant}): unexpected single-frame escalation`)
+    if (sample.expectedCardCount === 0) {
+        if (sample.file === 'no-match-title-activity.png') {
+            assert.equal(result.rerollVisible, false)
+            assert.equal(result.likely, false)
+            assert.equal(result.titleActivity, null, 'skip title resampling when reroll buttons are absent')
+        }
+        return
+    }
     assert.equal(
         result.likely,
         true,
@@ -145,6 +161,52 @@ async function assertGateResult(analyzeScreenshotGate, input, sample, variant) {
     }))
 }
 
+// Compare the same warmed recognizer on different hands, rerolls and steady
+// selections. Capture, fixture construction and renderer time are excluded.
+async function benchmarkTitleAnalysis(analyzer, manifest) {
+    const frames = await Promise.all([3, 4].map(async count => {
+        const sample = manifest.find(entry => entry.file.startsWith(count === 3 ? 'pbe-three' : 'pbe-four'))
+        return {
+            frame: await rgbaFrame(path.join(fixturesDir, sample.file), 1024, 576),
+            ids: sample.expectedIds,
+        }
+    }))
+    const [three, four] = frames
+    const reroll = {
+        frame: { ...four.frame, buffer: Buffer.from(four.frame.buffer) },
+        ids: [three.ids[1], ...four.ids.slice(1)],
+    }
+    // Replace only the first title of the four-card hand.
+    for (let y = 216; y < 246; y++) {
+        const left = (y * 1024 + 426) * 4
+        three.frame.buffer.copy(reroll.frame.buffer, (y * 1024 + 119) * 4, left, left + 172 * 4)
+    }
+    await analyzer.warmupImageAnalyzer()
+    for (const [scenario, sequence, reused] of [
+        ['new-hand', [three, four], 0],
+        ['one-reroll', [reroll, four], 3],
+        ['unchanged-titles', [four], 4],
+    ]) {
+        const samples = []
+        for (let i = 0; i < 22; i++) {
+            const { frame, ids } = sequence[i % sequence.length]
+            const input = { ...frame, buffer: Buffer.from(frame.buffer) }
+            input.buffer[0] = i // background changes on every frame
+            const start = performance.now()
+            const result = await analyzer.analyzeScreenshot(input)
+            const elapsed = performance.now() - start
+            assert.deepEqual(idsOf(result.analysis.augments), ids, scenario)
+            assert.equal(result.analysis.augmentGate.reusedTitles, reused, scenario)
+            if (i >= 2) samples.push(elapsed)
+        }
+        samples.sort((a, b) => a - b)
+        console.log('OCR benchmark', JSON.stringify({
+            scenario, frames: samples.length, medianMs: +((samples[9] + samples[10]) / 2).toFixed(3),
+            p95Ms: +samples[18].toFixed(3),
+        }))
+    }
+}
+
 async function main() {
     const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
     testRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aramgg-augment-ocr-'))
@@ -158,6 +220,11 @@ async function main() {
     const analyzeScreenshot = imageAnalyzer.analyzeScreenshot
     const analyzeScreenshotGate = imageAnalyzer.analyzeScreenshotGate
     shutdownImageAnalyzer = imageAnalyzer.shutdownImageAnalyzer
+
+    if (process.env.ARAMGG_OCR_BENCHMARK === '1') {
+        await benchmarkTitleAnalysis(imageAnalyzer, manifest)
+        return
+    }
 
     // Pre-rendered Korean titles keep this test independent of installed system fonts.
     process.env.ARAMGG_OCR_LOCALE = 'ko_KR'
@@ -173,17 +240,25 @@ async function main() {
         const dimmedFrame = await sharp(frame).composite([{ input: dimmedTitles, top: 405, left: 0 }]).png().toBuffer()
         const dimmed = await sharp(dimmedFrame).resize(640, 360).png().toBuffer()
         await assertGateResult(analyzeScreenshotGate, dimmed, expected, 'ko-dimmed-640x360')
+        await assertGateResult(analyzeScreenshotGate, await rgbaFrame(dimmedFrame, 640, 360), expected, 'ko-dimmed-rgba')
+        const raw = await rgbaFrame(frame, 1024, 576)
+        await assertFixtureResult(analyzeScreenshot, raw, expected, 'ko-rgba')
         await assertFixtureResult(analyzeScreenshot, await sharp(frame).resize(1024, 576).png().toBuffer(), expected, 'ko-1024x576')
         const covered = await sharp(frame).composite([{
             input: { create: { width: 312, height: 56, channels: 3, background: '#04151b' } },
             top: 405, left: count === 4 ? 612 : 804,
         }]).png().toBuffer()
-        await assertFixtureResult(analyzeScreenshot, covered, {
+        const missing = {
             ...expected, expectedCardCount: count - 1,
             expectedIds: sample.expectedIds.filter((_, i) => i !== 1),
             expectedNames: sample.expectedNames.filter((_, i) => i !== 1),
             expectedDetectedSlots: count === 4 ? [0, 2, 3] : [0, 2],
-        }, 'ko-covered')
+        }
+        await assertFixtureResult(analyzeScreenshot, covered, missing, 'ko-covered')
+        const hidden = await assertFixtureResult(analyzeScreenshot, await rgbaFrame(covered, 1024, 576), missing, 'ko-covered-rgba')
+        assert.equal(hidden.augmentGate.reusedTitles, count - 1)
+        const restored = await assertFixtureResult(analyzeScreenshot, raw, expected, 'ko-restored')
+        assert.equal(restored.augmentGate.reusedTitles, count - 1)
     }
     assert.deepEqual(await imageAnalyzer.matchAugmentDatabase('존어 업그레이드'), [])
     assert.deepEqual(idsOf(await imageAnalyzer.matchAugmentDatabase('존야업그레이드')), [1318])
@@ -193,12 +268,25 @@ async function main() {
     for (const sample of manifest) {
         const imagePath = path.join(fixturesDir, sample.file)
         await assertFixtureResult(analyzeScreenshot, imagePath, sample, 'source')
-        if (sample.expectedCardCount > 0) {
-            const gateBuffer = await sharp(imagePath)
-                .resize(640, 360, { fit: 'fill' })
-                .png()
-                .toBuffer()
-            await assertGateResult(analyzeScreenshotGate, gateBuffer, sample, '640x360')
+        const gateBuffer = await sharp(imagePath)
+            .resize(640, 360, { fit: 'fill' })
+            .png()
+            .toBuffer()
+        await assertGateResult(analyzeScreenshotGate, gateBuffer, sample, '640x360')
+        await assertGateResult(analyzeScreenshotGate, await rgbaFrame(imagePath, 640, 360), sample, 'rgba-gate')
+        const raw = await rgbaFrame(imagePath, 1024, 576)
+        const full = await assertFixtureResult(analyzeScreenshot, raw, sample, 'rgba-full')
+        if (sample.file.startsWith('pbe-')) {
+            assert.equal(full.augmentGate.directTitles, sample.expectedCardCount, 'confident modern titles')
+            raw.buffer[0] ^= 0xff
+            const repeat = await assertFixtureResult(analyzeScreenshot, raw, sample, 'background-changed')
+            assert.equal(repeat.augmentGate.reusedTitles, sample.expectedCardCount)
+            assert.deepEqual(repeat.slotDiagnostics, full.slotDiagnostics)
+            process.env.ARAMGG_OCR_LOCALE = 'zh-TW'
+            const changed = await analyzeScreenshot(raw)
+            assert.equal(changed.analysis.augmentGate.reusedTitles, 0, 'do not reuse across locale changes')
+            process.env.ARAMGG_OCR_LOCALE = 'zh-CN'
+            await assertFixtureResult(analyzeScreenshot, raw, sample, 'locale-restored')
         }
         const automaticCaptureBuffer = await sharp(imagePath)
             .resize(1024, 576, { fit: 'fill' })
@@ -220,6 +308,17 @@ async function main() {
                 left: 268, top: 168,
             }]).png().toBuffer()
             await assertFixtureResult(analyzeScreenshot, blockedTitle, missingSecondCard, 'covered-title')
+            const blockedRaw = await rgbaFrame(blockedTitle, 1024, 576)
+            const partial = await assertFixtureResult(analyzeScreenshot, blockedRaw, missingSecondCard, 'covered-title-rgba')
+            assert.equal(partial.augmentGate.directTitles, 0, 'obscured row uses original ordered detection')
+            const restored = await assertFixtureResult(analyzeScreenshot, raw, sample, 'uncovered-title-rgba')
+            assert.equal(restored.augmentGate.reusedTitles, 3)
+            assert.equal(restored.augmentGate.directTitles, 1)
+            const buttonsGone = { ...raw, buffer: Buffer.from(raw.buffer) }
+            buttonsGone.buffer.fill(0, 395 * 1024 * 4, 436 * 1024 * 4)
+            const closed = await analyzeScreenshot(buttonsGone)
+            assert.equal(closed.analysis.cardCount, 0)
+            assert.equal(closed.analysis.augmentGate.ocrSkippedReason, 'no-visible-reroll-buttons')
 
             // A tooltip or animation can obscure a whole frame as well as its title.
             const blockedCard = await sharp(imagePath).composite([{

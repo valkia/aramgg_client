@@ -31,7 +31,7 @@ import {
 } from './data-loader.ts'
 import logger from './modules/logger.ts'
 import { ensureOnnxruntimeNativeDllPath } from './modules/onnxruntime-native-path.ts'
-import { createKoreanTitleRecognizer } from './korean-augment-ocr.ts'
+import { createKoreanTitleRecognizer, createTitleReader } from './paddle-title-ocr.ts'
 import { discoverLcuAuthFromProcess } from './services/lcu/process-auth-discovery.ts'
 import { detectAugmentCardLayout } from './augment-card-frame.ts'
 import { getAugmentCardGeometry, LEGACY_THREE_CARD_LAYOUT } from './augment-card-layout.ts'
@@ -146,7 +146,7 @@ function summarizeRiotLocalePayload(payload) {
     }
 }
 
-async function resolveGameOcrLocaleHint() {
+async function resolveGameOcrLocaleHint(refreshWithinMs = 0) {
     const configuredLocale = tryNormalizeDataLocale(process.env.ARAMGG_OCR_LOCALE)
     if (configuredLocale) {
         logger.debug('[augment-ocr] using configured OCR locale hint', {
@@ -156,7 +156,7 @@ async function resolveGameOcrLocaleHint() {
     }
 
     const now = Date.now()
-    if (now < gameOcrLocaleHintExpiresAt) {
+    if (now + refreshWithinMs < gameOcrLocaleHintExpiresAt) {
         logger.debug('[augment-ocr] Riot client locale hint cache hit', {
             locale: cachedGameOcrLocaleHint,
             ttlMs: gameOcrLocaleHintExpiresAt - now,
@@ -419,6 +419,7 @@ async function initAugmentDatabase(preferredLocale = null) {
 }
 
 let paddleOcrService = null
+let readPaddleTitle = null
 let paddleOcrServicePromise = null
 let koreanRecognizerPromise = null
 let koreanRetryAfter = 0
@@ -584,7 +585,14 @@ async function getPaddleOcrService() {
                 readFileSync(modelPaths.recConfigPath, 'utf8')
             )
             const service = await PaddleOcrService.createInstance({
-                ort,
+                // Keep small title tensors off the default all-core pools while
+                // the game is rendering. Only these two Paddle sessions use it.
+                ort: {
+                    ...ort,
+                    InferenceSession: {
+                        create: model => ort.InferenceSession.create(model, { intraOpNumThreads: 2 }),
+                    },
+                },
                 detection: {
                     modelBuffer: bufferToArrayBuffer(readFileSync(modelPaths.detModelPath)),
                     maxSideLength: PADDLE_OCR_MAX_SIDE_LENGTH,
@@ -601,6 +609,9 @@ async function getPaddleOcrService() {
             })
 
             paddleOcrService = service
+            if (service.recognitionSession) {
+                readPaddleTitle = createTitleReader(ort, service.recognitionSession, charactersDictionary)
+            }
             if (!paddleOcrReadyLogged) {
                 paddleOcrReadyLogged = true
                 logger.info('PaddleOCR service ready', {
@@ -650,6 +661,7 @@ async function resetKoreanRecognizer() {
 
 async function resetPaddleOcrService() {
     const service = paddleOcrService
+    readPaddleTitle = null
     paddleOcrService = null
     paddleOcrServicePromise = null
 
@@ -664,26 +676,43 @@ async function resetPaddleOcrService() {
     }
 }
 
-async function performPaddleOCR(imageBuffer) {
+async function readPreparedTitles(prepared, layout, localeHint, allowDirect = true) {
     return await enqueueOcr(async () => {
-        const service = await getPaddleOcrService()
-        if (!service) {
-            return null
+        if (localeHint === 'ko-KR') {
+            const texts = await (await getKoreanRecognizer())?.recognize(prepared)
+            return texts && { texts, direct: true }
         }
+        const service = await getPaddleOcrService()
+        if (!service) return null
 
-        const input = isRawImageInput(imageBuffer)
-            ? {
-                width: imageBuffer.width,
-                height: imageBuffer.height,
-                data: new Uint8Array(
-                    imageBuffer.buffer.buffer,
-                    imageBuffer.buffer.byteOffset,
-                    imageBuffer.buffer.byteLength
-                ),
+        // Modern frames have tight, centered title rows. Only bypass text
+        // detection if every new row reads as an exact, confident local title.
+        if (allowDirect && layout.modern && readPaddleTitle) {
+            const database = await initAugmentDatabase(localeHint)
+            const entries = getAugmentMatchEntries(database)
+            const texts = []
+            try {
+                for (const row of prepared.rowBounds) {
+                    const { text, confidence } = await readPaddleTitle(prepared, row)
+                    const name = normalizeOcrText(text)
+                    if (!(confidence >= 0.9) || !name ||
+                        !entries.some(entry => entry.locale === localeHint && entry.normalizedName === name)) break
+                    texts.push(text)
+                }
+                if (texts.length === prepared.rowBounds.length) return { texts, direct: true }
+            } catch (error) {
+                readPaddleTitle = null
+                logger.warn('Direct PaddleOCR title read failed, using ordered detection', error.message)
             }
-            : await decodeImageToRaw(imageBuffer)
-
-        return await service.recognize(input)
+        }
+        // The detector scales the whole stack. Preserve the original geometry
+        // on uncertain rerolls rather than detecting a differently sized strip.
+        if (prepared.rowBounds.length !== layout.slotCount) return { retryFullStack: true }
+        const { width, height, buffer } = prepared
+        const items = await service.recognize({
+            width, height, data: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
+        })
+        return { texts: extractPaddleOcrSlotTexts(items, prepared.rowBounds), direct: false }
     })
 }
 
@@ -692,6 +721,11 @@ async function performPaddleOCR(imageBuffer) {
  * 运行时截图传 Buffer，IPC 和测试脚本通常传图片路径。
  */
 function resolveImageBuffer(imageInput) {
+    if (isRawImageInput(imageInput) && imageInput.channels === 4 &&
+        imageInput.width > 0 && imageInput.height > 0 &&
+        imageInput.buffer.length === imageInput.width * imageInput.height * 4) {
+        return { buffer: imageInput.buffer, sourceType: 'rgba', sourcePath: null }
+    }
     if (Buffer.isBuffer(imageInput)) {
         return {
             buffer: imageInput,
@@ -738,6 +772,7 @@ function sharpFromImage(imageInput) {
 }
 
 async function decodeImageToRaw(imageBuffer) {
+    if (isRawImageInput(imageBuffer)) return imageBuffer
     const { data, info } = await sharp(imageBuffer)
         .ensureAlpha()
         .raw()
@@ -1379,10 +1414,9 @@ async function composeStackedTitleRows(preparedRows, minRowGap = 10) {
     }
 }
 
-async function preparePaddleOcrStackedTitleRegion(imageBuffer, imageWidth, imageHeight, layout) {
+async function preparePaddleOcrStackedTitleRegion(imageBuffer, regions) {
     const preparedRows = await Promise.all(
-        createPaddleOcrTitleRegions(imageWidth, imageHeight, layout)
-            .map(region => prepareRawOcrRegion(imageBuffer, region, imageWidth, imageHeight))
+        regions.map(region => prepareRawOcrRegion(imageBuffer, region, imageBuffer.width, imageBuffer.height))
     )
 
     return await composeStackedTitleRows(preparedRows, 24)
@@ -1501,30 +1535,84 @@ export function isLikelyTitleSlotText(rawText, match) {
     return normalizedText.length <= normalizedName.length + OCR_TITLE_MAX_EXTRA_NORMALIZED_CHARS
 }
 
-async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout, localeHint) {
+// Only the preceding native frame's small crops survive. The layout is still
+// detected every time, and OCR text is re-matched against the current data.
+let previousSelection = null
+
+function copyRegions(frame, regions) {
+    return regions.map(region => {
+        const rect = clampRegion(region, frame.width, frame.height)
+        const rowBytes = rect.width * frame.channels
+        const pixels = Buffer.allocUnsafe(rowBytes * rect.height)
+        for (let y = 0; y < rect.height; y++) {
+            const start = ((rect.top + y) * frame.width + rect.left) * frame.channels
+            frame.buffer.copy(pixels, y * rowBytes, start, start + rowBytes)
+        }
+        return pixels
+    })
+}
+
+function sameRegions(current, previous) {
+    return previous && current.every((pixels, slot) => pixels.equals(previous[slot]))
+}
+
+async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, layout, localeHint, observation, previous) {
     const startedAt = performance.now()
-    const prepareStartedAt = performance.now()
-    const prepared = await preparePaddleOcrStackedTitleRegion(imageBuffer, imageWidth, imageHeight, layout)
-    const { rect, rowBounds, rowFingerprints } = prepared
-    const prepareMs = performance.now() - prepareStartedAt
-    logger.debug(`PaddleOCR ordered title stack: x=${rect.left}, y=${rect.top}, width=${rect.width}, height=${rect.height}`)
+    const regions = createPaddleOcrTitleRegions(imageBuffer.width, imageBuffer.height, layout)
+    const slotTexts = regions.map(() => '')
+    const rowFingerprints = regions.map(() => null)
+    const pending = []
+    if (observation) {
+        observation.titles = copyRegions(imageBuffer, regions)
+        observation.localeHint = localeHint
+    }
+    for (const slot of regions.keys()) {
+        const cached = previous?.localeHint === localeHint && previous.rows[slot]
+        if (cached && observation.titles[slot].equals(previous.titles[slot])) {
+            slotTexts[slot] = cached.text
+            rowFingerprints[slot] = cached.fingerprint
+        } else {
+            pending.push(slot)
+        }
+    }
+    let prepared = pending.length
+        ? await preparePaddleOcrStackedTitleRegion(imageBuffer, pending.map(slot => regions[slot]))
+        : null
+    const prepareMs = performance.now() - startedAt
 
     const ocrStartedAt = performance.now()
-    const korean = localeHint === 'ko-KR'
-    const items = korean
-        ? await enqueueOcr(async () => (await getKoreanRecognizer())?.recognize(prepared))
-        : await performPaddleOCR(prepared)
+    let read = prepared ? await readPreparedTitles(prepared, layout, localeHint) : { texts: [], direct: false }
+    if (read?.retryFullStack) {
+        pending.splice(0, pending.length, ...regions.keys())
+        prepared = await preparePaddleOcrStackedTitleRegion(imageBuffer, regions)
+        read = await readPreparedTitles(prepared, layout, localeHint, false)
+    }
     const ocrMs = performance.now() - ocrStartedAt
-    if (!items) {
+    if (!read) {
         return null
     }
 
     const extractStartedAt = performance.now()
-    const slotTexts = korean ? items : extractPaddleOcrSlotTexts(items, rowBounds)
+    if (prepared) {
+        pending.forEach((slot, index) => {
+            slotTexts[slot] = read.texts[index] || ''
+            rowFingerprints[slot] = prepared.rowFingerprints[index]
+        })
+    }
     const extractMs = performance.now() - extractStartedAt
 
     const matchStartedAt = performance.now()
     const result = await buildOrderedTitleAugmentResult(slotTexts, rowFingerprints, groupRegion, 'paddleocr', localeHint)
+    result.reusedTitles = regions.length - pending.length
+    result.directTitles = read.direct ? pending.length : 0
+    if (observation) {
+        observation.rows = slotTexts.map((text, slot) => {
+            const match = result.augments.find(item => item.detectedSlot === slot)
+            return match && normalizeOcrText(text) === normalizeOcrText(match.matchName || match.name)
+                ? { text, fingerprint: rowFingerprints[slot] } : null
+        })
+        previousSelection = observation
+    }
     const matchMs = performance.now() - matchStartedAt
     const totalMs = performance.now() - startedAt
 
@@ -1535,7 +1623,8 @@ async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, 
         ocrMs: Number(ocrMs.toFixed(1)),
         extractMs: Number(extractMs.toFixed(1)),
         matchMs: Number(matchMs.toFixed(1)),
-        itemCount: Array.isArray(items) ? items.length : 0,
+        directTitles: result.directTitles,
+        reusedTitles: result.reusedTitles,
         matchedCount: result.augments.length,
         slotTexts: slotTexts.map(text => text.slice(0, 80)),
     }
@@ -1553,10 +1642,10 @@ async function readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, 
     return result
 }
 
-async function readStackedTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout) {
+async function readStackedTitleAugments(imageBuffer, groupRegion, layout, observation, previous) {
     const localeHint = await resolveGameOcrLocaleHint() || getDataLocale()
     try {
-        const paddleResult = await readPaddleOcrTitleAugments(imageBuffer, groupRegion, imageWidth, imageHeight, layout, localeHint)
+        const paddleResult = await readPaddleOcrTitleAugments(imageBuffer, groupRegion, layout, localeHint, observation, previous)
         if (paddleResult) {
             return paddleResult
         }
@@ -1624,8 +1713,12 @@ async function measureTitleRegionActivity(imageBuffer, region, imageWidth, image
     }
 }
 
+function currentGateLocale() {
+    return tryNormalizeDataLocale(process.env.ARAMGG_OCR_LOCALE) || cachedGameOcrLocaleHint || getDataLocale()
+}
+
 async function getAugmentTitleActivity(imageBuffer, width, height, layout) {
-    const locale = tryNormalizeDataLocale(process.env.ARAMGG_OCR_LOCALE) || cachedGameOcrLocaleHint || getDataLocale()
+    const locale = currentGateLocale()
     const titleRegions = createIndividualTitleRegions(width, height, layout)
     const samples = await Promise.all(
         titleRegions.map(region => measureTitleRegionActivity(imageBuffer, region, width, height, locale === 'ko-KR'))
@@ -1819,7 +1912,15 @@ async function recognizeAugmentsFromImage(imageBuffer) {
 
         logger.debug(`OCR augment recognition started: ${width}x${height}`)
 
-        const titleActivity = await getAugmentTitleActivity(rawImage, width, height, layout)
+        const observation = isRawImageInput(imageBuffer) && width <= 1920 && height <= 1080
+            ? { width, height, layout, locale: currentGateLocale(),
+                activityPixels: copyRegions(rawImage, createIndividualTitleRegions(width, height, layout)) }
+            : null
+        const previous = observation && previousSelection?.layout === layout &&
+            previousSelection.width === width && previousSelection.height === height &&
+            observation.locale === previousSelection.locale ? previousSelection : null
+        const titleActivity = previous && sameRegions(observation.activityPixels, previous.activityPixels)
+            ? previous.titleActivity : await getAugmentTitleActivity(rawImage, width, height, layout)
         const gate = {
             titleActivity,
             rerollButtons: null,
@@ -1829,6 +1930,7 @@ async function recognizeAugmentsFromImage(imageBuffer) {
         }
 
         if (!titleActivity.likely) {
+            previousSelection = null
             logger.debug('OCR augment recognition skipped: no likely augment title card activity')
             return {
                 slotCount,
@@ -1842,9 +1944,16 @@ async function recognizeAugmentsFromImage(imageBuffer) {
             }
         }
 
-        const rerollButtons = await detectAugmentRerollButtons(rawImage, width, height, layout)
+        if (observation) {
+            observation.titleActivity = titleActivity
+            observation.buttonPixels = copyRegions(rawImage, createAugmentRerollButtonRegions(width, height, layout))
+        }
+        const rerollButtons = previous && sameRegions(observation.buttonPixels, previous.buttonPixels)
+            ? previous.rerollButtons : await detectAugmentRerollButtons(rawImage, width, height, layout)
+        if (observation) observation.rerollButtons = rerollButtons
         gate.rerollButtons = rerollButtons
         if (!rerollButtons.visible) {
+            previousSelection = null
             logger.debug('OCR augment recognition skipped: no visible augment reroll buttons')
             return {
                 slotCount,
@@ -1867,7 +1976,11 @@ async function recognizeAugmentsFromImage(imageBuffer) {
         const {
             augments: result,
             slotDiagnostics,
-        } = await readStackedTitleAugments(rawImage, individualTitleGroup, width, height, layout)
+            reusedTitles = 0,
+            directTitles = 0,
+        } = await readStackedTitleAugments(rawImage, individualTitleGroup, layout, observation, previous)
+        gate.reusedTitles = reusedTitles
+        gate.directTitles = directTitles
 
         if (result.length === 0) {
             logger.debug('OCR returned no text in ordered augment title slots')
@@ -2134,8 +2247,12 @@ export async function matchAugmentDatabase(recognizedText, frameLocale, tied = [
     })
     logger.debug(`📊 海克斯匹配索引已就绪，最长名称: "${matchEntries[0]?.matchName || matchEntries[0]?.augmentData.name}" (${matchEntries[0]?.normalizedName.length} 字符), localePriority=${localePriority.join('>')}`)
 
-    // 先做低成本预筛：长度超界、无共享字符的候选不进入编辑距离计算。
-    const prefilteredEntries = prefilterAugmentMatchEntries(matchEntries, normalizedText)
+    // A complete exact match outranks all substrings and fuzzy candidates.
+    // Keep every exact namesake for locale, version and rarity resolution.
+    const exactEntries = matchEntries.filter(entry => entry.normalizedName === normalizedText &&
+        (localeHint === 'ko-KR') === (entry.locale === 'ko-KR'))
+    const prefilteredEntries = exactEntries.length
+        ? exactEntries : prefilterAugmentMatchEntries(matchEntries, normalizedText)
 
     // 收集所有候选匹配，再按重叠范围筛选，避免长名称被短名称拆分。
     const candidates = []
@@ -2334,22 +2451,32 @@ export const analyzeScreenshotGate = async (imageInput) => {
             }
         }
 
-        const rawImage = await decodeImageToRaw(imageBuffer)
+        // Renew a warmed LCU hint during idle sampling, before a new hand
+        // would have to wait for the locale request. Never start discovery in fixtures.
+        if (gameOcrLocaleHintExpiresAt && Date.now() + 5000 >= gameOcrLocaleHintExpiresAt &&
+            !gameOcrLocaleHintPromise && !process.env.ARAMGG_OCR_LOCALE) {
+            void resolveGameOcrLocaleHint(5000)
+        }
+        const rawImage = await decodeImageToRaw(sourceType === 'rgba' ? imageInput : imageBuffer)
         const { width, height } = rawImage
-        const layout = detectAugmentCardLayout(rawImage) ?? LEGACY_THREE_CARD_LAYOUT
-        const titleActivity = await getAugmentTitleActivity(rawImage, width, height, layout)
+        const detectedLayout = detectAugmentCardLayout(rawImage)
+        const layout = detectedLayout ?? LEGACY_THREE_CARD_LAYOUT
         const rerollButtons = await detectAugmentRerollButtons(rawImage, width, height, layout)
-        // 小尺寸门禁帧的标题区域更小，放宽到至少一个候选区域即可触发升级；
-        // 连续候选帧阈值和完整 OCR 冷却会过滤普通 HUD 误报。
-        const likely = titleActivity.strongTitleRegions >= 1 || titleActivity.weakCardRegions >= 1
+        // Both Tencent and OCR require visible buttons. Most gameplay frames
+        // can stop here without resampling every title.
+        const titleActivity = rerollButtons.visible
+            ? await getAugmentTitleActivity(rawImage, width, height, layout) : null
+        // 小图单个标题只算弱候选。快速升级还需要实际卡框、多处标题和重投按钮。
+        const likely = !!titleActivity && (titleActivity.strongTitleRegions >= 1 || titleActivity.weakCardRegions >= 1)
 
         return {
             success: true,
             slotCount: layout.slotCount,
             likely,
+            confirmedLayout: !!detectedLayout && titleActivity?.likely === true,
             rerollVisible: rerollButtons.visible,
-            strongTitleRegions: titleActivity.strongTitleRegions,
-            weakCardRegions: titleActivity.weakCardRegions,
+            strongTitleRegions: titleActivity?.strongTitleRegions ?? null,
+            weakCardRegions: titleActivity?.weakCardRegions ?? null,
             titleActivity,
             rerollButtons,
             sourceType,
@@ -2387,7 +2514,7 @@ export const analyzeScreenshot = async (imageInput) => {
         logger.debug(`Screenshot analysis started: source=${sourceType}${sourcePath ? `, path=${sourcePath}` : ''}, buffer=${(imageBuffer.length / 1024).toFixed(1)}KB`)
 
         // 【新方案】使用OCR识别海克斯名称
-        const recognition = await recognizeAugmentsFromImage(imageBuffer)
+        const recognition = await recognizeAugmentsFromImage(sourceType === 'rgba' ? imageInput : imageBuffer)
         const { slotCount, augments: recognizedAugments } = recognition
         const slotDiagnostics = recognition.slotDiagnostics || []
         const rerollButtons = recognition.rerollButtons || null
@@ -2420,7 +2547,7 @@ export const analyzeScreenshot = async (imageInput) => {
                 bufferSize: imageBuffer.length,
                 sourceType,
                 sourcePath,
-                format: 'png',
+                format: sourceType === 'rgba' ? 'rgba' : 'png',
                 detectionMethod: 'ocr',
                 rerollButtons,
                 augmentGate,
@@ -2477,6 +2604,7 @@ export const getConfidence = (analysisResult) => {
 
 export const shutdownImageAnalyzer = async () => {
     await ocrQueue
+    previousSelection = null
     await Promise.all([resetPaddleOcrService(), resetKoreanRecognizer()])
     koreanRetryAfter = 0
     cachedGameOcrLocaleHint = null
