@@ -20,9 +20,12 @@ Windows 发布流水线在 `npm run pack` 后、上传安装包和创建 GitHub 
 ## 隔离与边界
 
 测试复制整个打包目录到临时目录，用户数据和安装目录旁的数据均与真实安装隔离。
-macOS 的登录钥匙串由系统管理，临时用户数据目录无法隔离它。测试脚本仅在 Mac 验证包启动时
-传入 `--use-mock-keychain`，并在日志出现系统钥匙串查询错误时报告失败。正常启动和正式安装包
-仍使用系统安全存储。验证时若出现钥匙串请求，请拒绝并停止测试。
+macOS 的登录钥匙串由系统管理，临时用户数据目录无法隔离它。窗口测试、打包测试和临时脚本
+统一由 `scripts/run-electron-test.mjs` 启动。它保留原有主目录，在启动前传入
+`--use-mock-keychain` 和独立的 `--user-data-dir`，发现钥匙串错误时停止测试。
+正常启动仍使用系统安全存储。若出现钥匙串请求，请取消并停止测试，勿重置钥匙串。
+临时脚本的约束见 [AGENTS.md](../AGENTS.md#macos-electron-automation)。
+
 仅在同时设置 `ARAMGG_RELEASE_SMOKE_TEST=1` 和 `--release-smoke-test` 时启用检查。
 应用仍执行正常的窗口、IPC 和托盘初始化；跳过启动诊断扫描、游戏轮询、截图、上传和自动更新。
 Node HTTP/HTTPS/fetch 请求被禁用，Chromium 只允许本地 HTTP 页面。预期的网络阻断错误不作为
@@ -43,8 +46,16 @@ npm run test:packaged-windows
 
 ```sh
 npm run test:packaged-windows -- build/win-unpacked build/release-smoke
-# macOS 本地打包后
-npm run test:packaged-windows -- build/mac-arm64/aramgg_client.app build/release-smoke-mac
+# macOS 本地打包后，包含 OCR 样本
+npm run test:packaged-mac
+```
+
+源码窗口测试和临时验证脚本也使用同一启动器。
+
+```sh
+node tests/electron/test-champion-rankings-window.js
+node tests/electron/test-match-detail-window.js
+node scripts/run-electron-test.mjs /absolute/path/to/test.mjs
 ```
 
 ## 与单元测试的区别

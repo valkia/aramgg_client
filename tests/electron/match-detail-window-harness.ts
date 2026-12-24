@@ -5,13 +5,14 @@ import path from 'node:path'
 import http from 'node:http'
 import https from 'node:https'
 import { syncBuiltinESMExports } from 'node:module'
+import { configureElectronTestProfile } from '../../src/main/diagnostics/electron-test-profile.ts'
 
 const root = process.env.ARAMGG_MATCH_DETAIL_SMOKE_ROOT!
 const output = process.env.ARAMGG_MATCH_DETAIL_SMOKE_OUTPUT!
 const dataDir = process.env.ARAMGG_MATCH_DETAIL_SMOKE_DATA!
 assert(path.isAbsolute(root) && path.isAbsolute(output) && path.isAbsolute(dataDir))
 app.setAppPath(root)
-app.setPath('userData', dataDir)
+configureElectronTestProfile(dataDir)
 app.setPath('sessionData', path.join(dataDir, 'session'))
 // No application startup/background services, real LCU discovery, user data, or remote traffic.
 const offline = () => { throw new Error('Match detail smoke: external network disabled') }

@@ -4,6 +4,7 @@ import path from 'node:path'
 import http from 'node:http'
 import https from 'node:https'
 import { syncBuiltinESMExports } from 'node:module'
+import { configureElectronTestProfile } from './electron-test-profile.ts'
 
 const ROUTES = ['/display', '/augment-overlay', '/floating-overlay', '/augment-side-panel']
 const OFFLINE_ERROR = 'Release smoke: external network disabled'
@@ -15,7 +16,7 @@ export function createReleaseSmoke() {
     if (!outputDir || !path.isAbsolute(outputDir)) throw new Error('Smoke output must be an absolute path')
     if (!dataDir || !path.isAbsolute(dataDir)) throw new Error('Smoke data must be an absolute path')
     if (!app.isPackaged) throw new Error('Release smoke requires a packaged application')
-    app.setPath('userData', dataDir)
+    configureElectronTestProfile(dataDir)
     process.env.ARAMGG_ANALYTICS_ENABLED = 'false'
 
     // No remote data dependency or accidental production traffic in acceptance tests.

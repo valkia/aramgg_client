@@ -47,6 +47,12 @@ Name new test scripts with the existing pattern: `tests/electron/test-<feature>.
 
 Performance investigations must distinguish packaged runs with League open from development or League-offline runs. Do not use DevTools-only load as evidence for packaged-app heat; capture gameflow, screenshot/OCR, GPU, and LCU metrics before assigning a root cause. See `docs/PERFORMANCE_DIAGNOSTICS.md`.
 
+### macOS Electron automation
+
+- Use `scripts/run-electron-test.mjs` for every automated Electron launch on macOS, including local window tests, packaged smoke tests, temporary scripts in `/tmp` or `.runtime`, inline Node scripts, screenshots and retries. Run a standalone test entry with `node scripts/run-electron-test.mjs /absolute/path/to/test.mjs`. For a custom Node runner, import `runElectronTest` from the same file. Use `npm run test:packaged-mac` for the packaged app.
+- Never launch Electron or a copied `.app` directly for automation. Keep the account's original `HOME` and `CFFIXED_USER_HOME`. The launcher must pass `--use-mock-keychain` and a fresh `--user-data-dir` **before the process starts**. A temporary home, `app.setPath()` alone, or mocking the API key IPC cannot isolate the macOS login keychain. Keep session data inside the test profile. Use synthetic credentials only.
+- If a keychain prompt or lookup error occurs, stop that test, preserve diagnostics and investigate before retrying. Cancel the prompt. Never accept it, reset the default keychain, or retry without isolation. Keep mock keychain settings out of normal development, installed clients and production startup.
+
 ## Commit & Pull Request Guidelines
 
 Follow the repository’s conventional commit style: `feat:`, `fix:`, `chore:`, `docs:`, or `style:`. Examples: `fix: load sandbox preload in dev`, `style: refine app ui system`.

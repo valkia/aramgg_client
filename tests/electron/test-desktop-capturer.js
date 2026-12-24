@@ -1,14 +1,14 @@
 /**
  * 测试脚本：验证 desktopCapturer 截图功能
  *
- * 使用方法：在 Electron 主进程中运行此脚本
- * 注意：此脚本需要在 Electron 环境中运行，不能直接用 node 执行
+ * 在隔离的 Electron 测试入口内调用 testDesktopCapturer()。
+ * 使用 node scripts/run-electron-test.mjs <测试入口> 启动。
  */
 
-import { desktopCapturer } from 'electron'
+import { app, desktopCapturer } from 'electron'
 import fs from 'fs-extra'
 import path from 'path'
-import os from 'os'
+import { getAppDataDir } from '../../src/main/modules/app-paths.ts'
 import logger from '../../src/main/modules/logger.ts'
 
 /**
@@ -30,6 +30,10 @@ const findGameWindow = (sources) => {
  * 测试 desktopCapturer 功能
  */
 export const testDesktopCapturer = async () => {
+    if (process.platform === 'darwin' && (!app.commandLine.hasSwitch('use-mock-keychain') ||
+        !app.commandLine.getSwitchValue('user-data-dir'))) {
+        return { success: false, error: '请通过 scripts/run-electron-test.mjs 启动隔离的截图测试入口' }
+    }
     logger.info('\n========== 开始测试 desktopCapturer ==========\n')
 
     try {
@@ -74,7 +78,7 @@ export const testDesktopCapturer = async () => {
             logger.info(`   尺寸: ${size.width}x${size.height}`)
 
             // 4. 保存测试截图
-            const testDir = path.join(os.homedir(), '.aramgg_client', 'test-screenshots')
+            const testDir = path.join(getAppDataDir(), 'test-screenshots')
             await fs.ensureDir(testDir)
             const testPath = path.join(testDir, `test-game-window-${Date.now()}.png`)
 
@@ -103,10 +107,4 @@ export const testDesktopCapturer = async () => {
             error: error.message
         }
     }
-}
-
-// 如果直接运行此脚本，执行测试
-if (import.meta.url === `file://${process.argv[1]}`) {
-    logger.info('⚠️  此脚本需要在 Electron 主进程中运行')
-    logger.info('   请在 src/main/main.ts 中调用 testDesktopCapturer()')
 }
