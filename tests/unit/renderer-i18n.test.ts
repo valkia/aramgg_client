@@ -54,10 +54,15 @@ describe('renderer i18n', () => {
     expect(collectLeafKeys(messages['zh-MY'])).toEqual(expectedKeys)
     for (const key of expectedKeys) {
       const leaf = (tree: unknown) => key.split('.').reduce((node: any, part) => node[part], tree)
-      const korean = String(leaf(messages['ko-KR']))
-      expect(korean.trim(), key).not.toBe('')
-      const placeholders = (text: string) => (text.match(/\{[^}]+\}/g) ?? []).sort()
-      expect(placeholders(korean), key).toEqual(placeholders(String(leaf(messages['en-US']))))
+      // The same parameter can appear in multiple plural forms.
+      const placeholders = (text: string) => new Set(text.match(/\{[^}]+\}/g) ?? [])
+      const expected = placeholders(String(leaf(messages['en-US'])))
+      const locales = key.startsWith('yearInReview.') ? SUPPORTED_APP_LOCALES : ['ko-KR'] as const
+      for (const locale of locales) {
+        const text = String(leaf(messages[locale]))
+        expect(text.trim(), locale + ' ' + key).not.toBe('')
+        expect(placeholders(text), locale + ' ' + key).toEqual(expected)
+      }
     }
   })
 

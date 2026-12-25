@@ -206,6 +206,14 @@ describe('year in review', () => {
     expect(kills.cover.rows.at(-1)?.join('')).toContain('4')
     expect(kills.funStats.some(row => row.key === 'teemoRCasts')).toBe(false)
     expect(kills.caption).not.toContain(card.cover.rows.at(-1)!.join(''))
+    if (locale === 'zh-MY') {
+      for (const report of [kills, card]) {
+        expect(report.caption).toContain('提摩')
+        expect(report.funStats.at(-1)?.label).toContain('提摩')
+        expect(t('yearInReview.fun.' + report.teemoStat + 'Note')).toContain('提摩')
+      }
+      expect(t('yearInReview.fun.counting')).toContain('提摩')
+    }
     const noKills = { ...atLimit.stats, funStats: atLimit.stats.funStats.filter(row => row.key !== 'teemoKills') }
     const withoutTeemo = reviewContent({ ...full, stats: noKills }, false, translate, 'extras')!
     expect(withoutTeemo.portraits).toEqual([103])
@@ -229,6 +237,47 @@ describe('year in review', () => {
     expect(reviewContent({ ...full, partial: 'limit' }, false, translate)?.pingSummary).toBe('')
     full.stats.funStats[0].games = 1
     expect(reviewContent(full, false, translate)?.pingSummary).toBe('')
+  })
+
+  it('uses Malaysian augment terminology for empty and unknown highlight entries', async () => {
+    const locale = 'zh-MY'
+    const { t } = createI18n({ legacy: false, locale, messages }).global
+    const { stats } = await query(vi.fn().mockResolvedValue([game(1, start, { playerAugment1: 9999, playerAugment2: 0 })]))
+    const review = { year, locale, stats, playerName: '', partial: null } as const
+    const card = reviewContent(review, false, (key, params) => t(key, params || {}), 'highlight')!
+    expect(card.emptyAugments).toBe('无增幅装置记录')
+    expect(card.augment).toBe('增幅装置 #9999')
+    expect(card.augments).toEqual(['增幅装置 #9999'])
+    expect(card.caption).toContain('增幅装置 #9999')
+  })
+
+  it('selects English plurals before formatting counts for the poster, details and share text', async () => {
+    const locale = 'en-US'
+    const { t } = createI18n({ legacy: false, locale, messages }).global
+    const translate = (key: string, params = {}) => t(key, params)
+    const { stats } = await query(vi.fn().mockResolvedValue([game(1)]))
+    const review = { year, locale, playerName: '', partial: null, stats } as const
+    const extras = (total: number) => {
+      const keys = ['enemyMissingPings', 'snowballsHit', 'skillshotsDodged', 'teemoKills'] as const
+      const funStats = keys.map(key => ({ key, total, max: total, games: 1, eligibleGames: 1 }))
+      return reviewContent({ ...review, stats: { ...stats!, funStats } }, false, translate, 'extras')!
+    }
+    const single = extras(1)
+    expect(single.pingSummary).toBe('1 “?” ping sent')
+    expect(single.cover.rows[1]).toEqual(['I landed ', '1', ' snowball'])
+    expect(single.caption).toContain('I sent 1 question mark\nI landed 1 snowball\nI dodged 1 skillshot. All footwork.\nI beat Teemo once.')
+    expect(reviewContent(review, false, translate)?.caption).toContain('I played 1 game\n')
+    expect(reviewContent(review, false, translate, 'duo')?.line).toMatch(/^1 game on my own\./)
+    for (const total of [0, 2, 1234]) {
+      const plural = extras(total)
+      const count = total.toLocaleString(locale)
+      expect(plural.pingSummary).toBe(count + ' “?” pings sent')
+      expect(plural.caption).toContain(`I sent ${count} question marks\nI landed ${count} snowballs\nI dodged ${count} skillshots. All footwork.\nI beat Teemo ${count} times.`)
+    }
+    const multiple = { ...review, stats: { ...stats!, games: 5, favoriteAugment: { id: 1048, name: 'Jeweled Gauntlet', games: 4, wins: 2 } } }
+    expect(reviewContent(multiple, false, translate)?.caption).toContain('I played 5 games\n')
+    expect(reviewContent(multiple, false, translate, 'duo')?.line).toMatch(/^5 games on my own\./)
+    expect(reviewContent(multiple, false, translate, 'persona')?.facts[2]).toEqual(['Jeweled Gauntlet', '4'])
   })
 
   it('merges the player’s games across patches, excludes remakes, other queues, other accounts and other years', async () => {
@@ -575,6 +624,9 @@ describe('year in review', () => {
       const content = (show: boolean, style: 'recap' | 'wall' = 'recap') =>
         reviewContent(review, show, (key, values) => t(key, values || {}), 'overview', style)!
       const anonymous = content(false)
+      expect(anonymous.caption.split('\n').at(-2)).toContain(String(year))
+      const copy = [anonymous.caption, t('yearInReview.title'), t('yearInReview.duo'), t('yearInReview.soloNote')]
+      expect(copy.join('\n')).not.toMatch(/今年|this year|올해/i)
       if (locale === 'en-US') {
         expect(anonymous.caption).not.toMatch(/1 (games|champions|wins|losses|augments)\b/)
       }

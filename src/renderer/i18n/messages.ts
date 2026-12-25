@@ -908,7 +908,16 @@ const baseMessages = {
 
 export const messages = {
   ...baseMessages,
-  'zh-MY': { ...baseMessages['zh-CN'], yearInReview: yearInReviewMessages['zh-MY'] },
+  'zh-MY': {
+    ...baseMessages['zh-CN'],
+    yearInReview: yearInReviewMessages['zh-MY'],
+    matchHistory: {
+      ...baseMessages['zh-CN'].matchHistory,
+      augments: '本场增幅装置',
+      noAugments: '无增幅装置记录',
+      augmentFallback: '增幅装置 #{id}',
+    },
+  },
 } as const satisfies Record<SupportedDataLocale, unknown>
 
 export type AppLocale = SupportedDataLocale

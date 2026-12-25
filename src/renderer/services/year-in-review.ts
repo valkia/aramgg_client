@@ -23,7 +23,7 @@ export function availableKinds(stats: YearInReviewStats) {
   })
 }
 
-// Delimit values so canvas can emphasize them in each language's word order.
+// Delimit display values for canvas emphasis. Pass raw counts as "n" for Vue I18n plural rules.
 const emphasize = (value: string | number) => '\u001f' + value + '\u001f'
 
 function elapsedTime(seconds: number, msg: Translate) {
@@ -139,7 +139,7 @@ export function reviewContent(
     facts = [durationFact, championsFact, [msg('tried'), String(stats.uniqueAugments)]]
     if (coverStyle === 'recap') {
       rows.push(...[
-        msg('cover.played', { games: emphasize(games) }),
+        msg('cover.played', { games: emphasize(games), n: games }),
         msg('cover.record', { wins: emphasize(wins), losses: emphasize(games - wins), rate: emphasize(rateFact[1]) }),
         ...(seconds ? [msg('cover.time', { duration: emphasize(duration) })] : []),
         msg('cover.picks', { champions: emphasize(champions), augments: emphasize(stats.uniqueAugments) }),
@@ -155,7 +155,7 @@ export function reviewContent(
     for (const { key, total } of counters) {
       const value = key === 'totalTimeSpentDead' ? elapsedTime(total, msg) : emphasize(number.format(total))
       const intro = rows.length ? '' : msg(year === new Date().getFullYear() ? 'fun.thisYear' : 'fun.thatYear')
-      rows.push((intro + msg('fun.rows.' + key, { value })).split('\u001f'))
+      rows.push((intro + msg('fun.rows.' + key, { value, n: total })).split('\u001f'))
     }
   } else if (kind === 'highlight') {
     portraits = [highlight.championId]
@@ -171,7 +171,9 @@ export function reviewContent(
   } else if (kind === 'duo') {
     const duo = !partner ? 'solo' : partner.games < 10 ? 'encounter' : partner.wins * 2 < partner.games ? 'friends' : 'combo'
     title = msg(duo)
-    line = msg(duo + 'Line', { games: partner?.games ?? games, losses: partner ? partner.games - partner.wins : 0 })
+    line = partner
+      ? msg(duo + 'Line', { games: partner.games, losses: partner.games - partner.wins })
+      : msg('soloLine', { games, n: games })
     if (partner) {
       portraits = [partner.mine.id, partner.theirs.id]
       badge = [name || hero(partner.mine), (showName && partner.name) || hero(partner.theirs)].join('   ×   ')
@@ -214,12 +216,12 @@ export function reviewContent(
     : [badge, title, ...(line ? [line] : []), ...story, ...(summary ? [summary] : [])]
   const caption = [
     heading + '   ·   ' + category, ...body,
-    '', msg('challenge'), reviewLink(locale, year),
+    '', msg('challenge', { year }), reviewLink(locale, year),
   ].join('\n')
   return {
     kind, page, heading, category, title, line, badge, portraits, caption, facts, story, results,
     funStats, teemoStat,
-    pingSummary: !partial && pings?.games === games ? msg('fun.summary', { count: number.format(pings.total) }) : '',
+    pingSummary: !partial && pings?.games === games ? msg('fun.summary', { count: number.format(pings.total), n: pings.total }) : '',
     year, mode, championLabel, name,
     cover: {
       style: coverStyle, rows, award, awardLabel: msg('cover.award'), report: kind === 'extras' ? category : msg('cover.report'),

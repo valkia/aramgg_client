@@ -120,7 +120,7 @@
 
 顶栏不循环文字。年度汇总和趣味报告左上角显示「海克斯大乱斗」，年份放在原画左侧。其余卡片左上角显示「{年份} / 海克斯大乱斗」，栏目名在原画上方出现一次。右上角按实际张数连续编号，最多七张。底部只保留 **ARAMGG** 和 **aramgg.com**。英雄名称缺失时显示「英雄 #{编号}」。
 
-以下是客户端「复制文案」生成的示例。最后一行链接随界面语言和年份变化，不包含玩家昵称或账号标识。年度搭子和深夜一把示例已勾选「显示双方昵称」。
+以下是客户端「复制文案」生成的示例。结尾提问和下载链接都使用报告年份，次年 1 月分享时仍指向同一年。链接随界面语言变化，不包含玩家昵称或账号标识。年度搭子和深夜一把示例已勾选「显示双方昵称」。
 
 ### 年度汇总 · 战报卡
 
@@ -133,7 +133,7 @@
 最爱玩 阿狸，选了 68 把
 我的年度称号  ·  纯爱党
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -146,7 +146,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 202 胜  ·  151 负
 游戏时长 122 小时  ·  用过的英雄 92 位  ·  海克斯种类 205
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -159,7 +159,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 秒选！
 一共打了 353 把  ·  用过的英雄 92 位  ·  选了阿狸 68 把
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -172,7 +172,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 “笑一下，我们在玩射击游戏呢！”
 珠光护手  /  踢踏舞  /  双刀流  /  万用瞄准镜
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -185,7 +185,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 一起输了 95 把。
 一起打了 186 把  ·  胜场 91  ·  败场 95
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -199,7 +199,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 那晚一起的是
 月亮不下班
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -213,7 +213,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 纯靠走位就躲开了 12,810 个技能
 我玩提莫一共种了 267 个蘑菇
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
@@ -226,7 +226,7 @@ https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_ca
 12:15  →  次日 02:17
 6 胜  ·  3 负
 
-今年哪一把你还记得？来 ARAMGG 翻翻战绩
+2026 年，哪一把你还记得？来 ARAMGG 翻翻战绩
 https://aramgg.com/zh-CN/client?utm_source=aramgg_client&utm_medium=share&utm_campaign=recap_2026
 ```
 
