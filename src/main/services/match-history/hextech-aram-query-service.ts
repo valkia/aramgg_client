@@ -5,11 +5,14 @@ import type {
   HextechAramMatchHistoryQuery,
   HextechAramMatchParticipant,
   SupportedDataLocale,
+  YearInReview,
 } from '../../../shared/ipc-contract.ts'
+import { getReviewYear } from '../../../shared/year-in-review.ts'
 import { getDataLocale, loadAugmentDetail, loadChampionRoster, loadItems } from '../../data-loader.ts'
 import logger from '../../modules/logger.ts'
 import type LCUService from '../lcu/lcu-service.ts'
-import { normalizeGame } from './local-match-history-service.ts'
+import { getLocalMatchHistoryService, normalizeGame } from './local-match-history-service.ts'
+import { collectYearInReview, loadHighlightIcons } from './year-in-review.ts'
 import { isHextechAramGame } from './statistics.ts'
 import { SgpMatchHistoryService } from './sgp-match-history-service.ts'
 import type { StoredMatchHistoryGame } from './types.ts'
@@ -24,6 +27,7 @@ type AnyRecord = Record<string, unknown>
 
 type AssetLabel = {
   name?: string
+  alias?: string
   iconUrl?: string
   description?: string
   rarity?: string
@@ -282,6 +286,36 @@ export class HextechAramQueryService {
     return context
   }
 
+  async yearInReview(year: number, signal: AbortSignal, onPreview?: (data: YearInReview) => void): Promise<YearInReview> {
+    if (year !== getReviewYear()) throw new Error('Invalid review year')
+    const { currentSummoner, currentPuuid, context } = await this.resolveCurrentPlayer(getDataLocale())
+    const { platformId, locale } = context
+    const [labels, localGames] = await Promise.all([
+      this.loadLabels(locale),
+      getLocalMatchHistoryService(this.lcuService).getPlayerGames(platformId, currentPuuid).catch(() => []),
+    ])
+    const playerName = (asString(currentSummoner.gameName) || asString(currentSummoner.displayName)).split('#')[0]
+    const verifyContext = async () => {
+      signal.throwIfAborted()
+      if (!sameMatchDetailContext(context, await this.getCurrentContext())) throw new MatchDetailSnapshotExpiredError()
+      signal.throwIfAborted()
+    }
+    let previewSent = false
+    const review = await collectYearInReview({
+      year, puuid: currentPuuid, platformId, labels, localGames, sgp: this.sgpMatchHistoryService, signal,
+      getTimeline: (gameId, signal) => this.lcuService.getMatchHistoryTimeline(gameId, signal),
+      beforeTimelines: onPreview && (async (stats, partial) => {
+        await loadHighlightIcons(stats, labels, signal)
+        await verifyContext()
+        onPreview({ year, locale, playerName, stats, partial })
+        previewSent = true
+      }),
+    })
+    if (review.stats && !previewSent) await loadHighlightIcons(review.stats, labels, signal)
+    await verifyContext()
+    return { year, locale, playerName, ...review }
+  }
+
   private async resolveCurrentPlayer(locale: SupportedDataLocale) {
     const currentSummoner = await this.lcuService.getCurrentSummoner()
     if (!isRecord(currentSummoner) || !isValidPuuid(currentSummoner.puuid)) {
@@ -342,7 +376,9 @@ export class HextechAramQueryService {
         champions: new Map(champions.map((champion: AnyRecord) => [
           Number(champion.championId ?? champion.id),
           {
-            name: asString(champion.nameCN) || asString(champion.nameEN),
+            // The English roster keeps the display spelling in title (Dr. Mundo vs DrMundo).
+            name: (locale === 'en-US' && asString(champion.title)) || asString(champion.nameCN) || asString(champion.nameEN),
+            alias: asString(champion.alias) || asString(champion.nameEN),
             iconUrl: asString(champion.iconUrl),
           },
         ])),

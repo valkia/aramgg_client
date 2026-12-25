@@ -1413,11 +1413,20 @@ export class LCUService {
     )
   }
 
+  async getMatchHistoryTimeline(gameId: number, signal: AbortSignal): Promise<unknown> {
+    if (!Number.isSafeInteger(gameId) || gameId <= 0) throw new Error('Invalid match-history game ID')
+    return this.getMatchHistoryEndpoint(
+      `/lol-match-history/v1/game-timelines/${gameId}`, undefined, 'match-history-timeline', signal
+    )
+  }
+
   private async getMatchHistoryEndpoint(
     endpointPath: string,
     params: Record<string, number> | undefined,
-    context: string
+    context: string,
+    signal?: AbortSignal
   ): Promise<any | null> {
+    signal?.throwIfAborted()
     if (!this.active || !this.url) {
       await this.getAuthToken()
     }
@@ -1435,6 +1444,7 @@ export class LCUService {
           : undefined,
         proxy: false,
         timeout: LCU_MATCH_HISTORY_TIMEOUT_MS,
+        signal,
         validateStatus: (status) => status < 500,
       })
 
@@ -1453,6 +1463,7 @@ export class LCUService {
       })
       return null
     } catch (error) {
+      if (signal?.aborted) return null
       if (!await this.recoverFromConnectionFailure(context, error)) {
         logger.debug('[LCU] match-history endpoint failed', {
           context,

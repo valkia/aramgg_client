@@ -8,12 +8,16 @@ import { mock } from 'node:test'
 const originalCwd = process.cwd()
 const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), 'aramgg-match-assets-'))
 const dataVersion = 'match-assets-fixture-v1'
-const locales = ['zh-CN', 'en-US', 'zh-TW']
-const names = ['鞋子', 'Boots', '鞋子']
-const descriptions = ['移动速度', 'Move speed', '跑速']
+const locales = ['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY']
+const names = ['鞋子', 'Boots', '鞋子', '장화', '鞋子']
+const descriptions = ['移动速度', 'Move speed', '跑速', '이동 속도', '移动速度']
+const championNames = ['蒙多医生', 'Dr. Mundo', '蒙多醫生', '문도 박사', '蒙多医生']
 const puuid = '11111111-1111-1111-1111-111111111111'
 const attemptedUrls = []
 const summaryRequests = []
+const { getReviewYear } = await import('../../src/shared/year-in-review.ts')
+const reviewYear = getReviewYear()
+let requestCount = 10
 
 async function writeJson(filePath, payload) {
   await mkdir(path.dirname(filePath), { recursive: true })
@@ -38,7 +42,9 @@ try {
     await writeJson(path.join(versionDir, 'manifest.json'), {
       locale, dataVersion, files: ['champions.json', 'items.json', 'augments.json'].map((file) => ({ path: file })),
     })
-    await writeJson(path.join(versionDir, 'champions.json'), { champions: [{ id: 103, name: 'Ahri' }] })
+    const champion = locale === 'en-US' ? { id: 36, name: 'DrMundo', title: 'Dr. Mundo' }
+      : { id: 36, name: championNames[index], title: 'fixture title' }
+    await writeJson(path.join(versionDir, 'champions.json'), { champions: [champion] })
     await writeJson(path.join(versionDir, 'champion-shards', 'index.json'), { shards: [] })
     await writeJson(path.join(versionDir, 'items.json'), { items: [{ id: 1001, name: names[index], description: descriptions[index] }] })
     await writeJson(path.join(versionDir, 'augments.json'), { augments: [{ id: 18, name: `Lotus ${locale}`, description: descriptions[index], rarity: 1 }] })
@@ -51,12 +57,12 @@ try {
   // Exercise the real SGP compaction + query mapping while blocking the network boundary.
   mock.method(axios, 'get', async (url, options) => {
     assert.equal(url, `https://hn1-k8s-sgp.lol.qq.com:21019/match-history-query/v1/products/lol/player/${puuid}/SUMMARY`)
-    assert.deepEqual(options.params, { startIndex: 0, count: 10, tag: 'q_2400', tagsQueryType: 'AND' })
+    assert.deepEqual(options.params, { startIndex: 0, count: requestCount, tag: 'q_2400', tagsQueryType: 'AND' })
     summaryRequests.push(url)
     return { data: { games: [{ json: {
-      gameId: 1, gameCreation: 1_000, gameDuration: 900, gameMode: 'KIWI', queueId: 2400,
+      gameId: 1, gameCreation: new Date(reviewYear, 0, 1).getTime(), gameDuration: 900, gameMode: 'KIWI', queueId: 2400,
       participants: Array.from({ length: 10 }, (_, index) => ({
-        participantId: index + 1, puuid: index === 0 ? puuid : `other-player-${index}`, championId: 103,
+        participantId: index + 1, puuid: index === 0 ? puuid : `other-player-${index}`, championId: 36,
         teamId: index < 5 ? 100 : 200, win: index < 5, item0: 1001, item1: 9999, playerAugment1: 18,
         kills: 2, deaths: 1, assists: 4, totalDamageDealtToChampions: 1_000, totalDamageTaken: 2_000,
         totalHeal: 300, totalHealsOnTeammates: 50, damageDealtToTurrets: 700, damageDealtToBuildings: 900,
@@ -75,6 +81,7 @@ try {
     setDataLocale(locale)
     assert.equal((await loadItems(locale))[0].name.en_us, names[index])
     const match = (await service.queryCurrent()).matches[0]
+    assert.equal(match.championName, championNames[index])
     assert.deepEqual(match.items, [
       { id: 1001, name: names[index], description: descriptions[index] }, { id: 9999 },
     ])
@@ -91,8 +98,21 @@ try {
     }
   }
   assert.equal(summaryRequests.length, locales.length, 'Only one existing SGP SUMMARY request per page; no per-match requests')
+  requestCount = 200
+  for (const [index, locale] of locales.entries()) {
+    setDataLocale(locale)
+    const review = await service.yearInReview(reviewYear, new AbortController().signal)
+    assert.equal(review.stats.games, 1)
+    assert.equal(review.stats.months[0], 1)
+    assert.equal(review.stats.favoriteChampion.name, championNames[index])
+    assert.equal(review.stats.favoriteAugment.name, `Lotus ${locale}`)
+    assert.equal(review.stats.highlight.kills, 2)
+    assert.equal(review.partial, null)
+    assert.equal(JSON.stringify(review).includes(puuid), false)
+  }
+  assert.equal(summaryRequests.length, locales.length * 2, 'One SGP request per short annual history')
   assert.ok(attemptedUrls.every((url) => /\/config(?:\?|$)/.test(url)), 'Only background config checks may attempt network access')
-  console.log('Match-history local assets and ten-player SGP scoreboard fixtures passed for zh-CN, en-US and zh-TW; no live LCU, user data or asset requests.')
+  console.log('Match-history assets, scoreboard and annual fixtures passed for', locales.join(', '))
 } finally {
   mock.restoreAll()
   process.chdir(originalCwd)

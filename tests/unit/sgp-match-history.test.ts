@@ -84,13 +84,13 @@ describe('SGP match-history collection', () => {
         totalDamageTaken: 10_000, goldEarned: 12_000, totalMinionsKilled: 42,
         neutralMinionsKilled: 0, tripleKills: 2, quadraKills: 1, pentaKills: 0,
         totalHeal: 3_000, damageDealtToTurrets: 700, summoner1Id: 4, summoner2Id: 32, spell1Id: 4, spell2Id: 32,
-        challenges: { huge: 'payload' }, missions: { large: 'payload' },
+        puuid, championId: 17, spell4Casts: 42, enemyMissingPings: 5, challenges: { snowballsHit: 11, huge: 'payload' }, missions: { large: 'payload' },
       }],
     } }] } })
     const games = await new SgpMatchHistoryService(createLcuService()).getHextechAramSummaries(puuid, 'HN1', 0, 10)
     expect(games[0]).toMatchObject({ participants: [{ totalDamageDealtToChampions: 20_000, totalDamageTaken: 10_000, goldEarned: 12_000, totalMinionsKilled: 42, neutralMinionsKilled: 0, tripleKills: 2, quadraKills: 1, pentaKills: 0 }] })
     expect(games[0]).toMatchObject({ participants: [{ totalHeal: 3_000, damageDealtToTurrets: 700, summoner1Id: 4, summoner2Id: 32, spell1Id: 4, spell2Id: 32 }] })
-    expect(JSON.stringify(games)).not.toContain('payload')
+    expect(JSON.stringify(games)).not.toMatch(/payload|reviewCounters|enemyMissingPings|snowballsHit|spell4Casts|teemoRCasts/)
     expect(axios.get).toHaveBeenCalledTimes(1)
   })
 

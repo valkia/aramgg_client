@@ -498,6 +498,12 @@ export class LocalMatchHistoryService {
     return this.enrichSummary(buildLocalMatchHistorySummary(await this.repository.getData()))
   }
 
+  async getPlayerGames(platformId: string, puuid: string): Promise<StoredMatchHistoryGame[]> {
+    const data = await this.repository.getData()
+    return Object.values(data.games).filter(game =>
+      game.platformId === platformId && game.participants.some(player => player.puuid === puuid))
+  }
+
   runBackgroundBatch(
     policy: MatchHistoryCollectionPolicy = DEFAULT_MATCH_HISTORY_COLLECTION_POLICY,
   ): Promise<{ targetGamePatch: string | null }> {
@@ -755,7 +761,7 @@ export class LocalMatchHistoryService {
           resolvedTarget.platformId,
           startIndex,
           requestCount,
-          options.shouldContinue,
+          { shouldContinue: options.shouldContinue },
         )
       } catch (error) {
         if (error instanceof SgpMatchHistoryInterruptedError) {

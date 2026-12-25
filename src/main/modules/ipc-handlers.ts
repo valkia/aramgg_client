@@ -871,12 +871,11 @@ export function registerIpcHandlers(isDev: boolean): void {
         try {
             const buffer = getPosterPngBuffer(dataUrl)
             const ownerWindow = BrowserWindow.fromWebContents(event.sender) || getMainWindow()
+            const locale = getDataLocale()
             const dialogOptions = {
-                title: getDataLocale() === 'ko-KR' ? '게임 결과 포스터 저장' : '保存赛后海报',
+                title: { 'zh-CN': '保存海报', 'zh-MY': '保存海报', 'zh-TW': '儲存海報', 'en-US': 'Save poster', 'ko-KR': '포스터 저장' }[locale],
                 defaultPath: suggestedFilename,
-                filters: [
-                    { name: getDataLocale() === 'ko-KR' ? 'PNG 이미지' : 'PNG 图片', extensions: ['png'] },
-                ],
+                filters: [{ name: 'PNG', extensions: ['png'] }],
             }
             const result = ownerWindow
                 ? await dialog.showSaveDialog(ownerWindow, dialogOptions)

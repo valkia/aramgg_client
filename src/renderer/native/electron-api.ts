@@ -77,6 +77,8 @@ export const electronAPI: ElectronAPI = {
   matchHistory: {
     getLocalSummary: (...args) => requireElectronAPI().matchHistory.getLocalSummary(...args),
     queryCurrent: (...args) => requireElectronAPI().matchHistory.queryCurrent(...args),
+    yearInReview: (...args) => requireElectronAPI().matchHistory.yearInReview(...args),
+    cancelYearInReview: () => requireElectronAPI().matchHistory.cancelYearInReview(),
     openDetail: (...args) => requireElectronAPI().matchHistory.openDetail(...args),
     getDetailSnapshot: () => requireElectronAPI().matchHistory.getDetailSnapshot(),
   },

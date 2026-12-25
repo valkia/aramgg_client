@@ -229,6 +229,91 @@ export interface HextechAramMatchHistoryQueryResult extends OperationResult {
   data?: HextechAramMatchHistoryPage
 }
 
+export interface ReviewChampion {
+  id: number
+  name?: string
+  alias?: string
+}
+
+export interface ReviewAsset {
+  id: number
+  name?: string
+  image?: string
+}
+
+export const TEEMO_ID = 17
+export const REVIEW_COUNTER_KEYS = [
+  'enemyMissingPings', 'snowballsHit', 'totalTimeSpentDead', 'skillshotsDodged', 'teemoKills', 'teemoRCasts',
+] as const
+export type ReviewCounterKey = typeof REVIEW_COUNTER_KEYS[number]
+
+export interface YearInReviewStats {
+  firstAt: number
+  lastAt: number
+  games: number
+  wins: number
+  /** One win flag per counted game, oldest first. */
+  outcomes: boolean[]
+  seconds: number
+  months: number[]
+  champions: number
+  heartsteelGames: number
+  lateGames: number
+  kills: number
+  assists: number
+  /** games includes recorded zeros. Teemo rows are scoped to matches against or as Teemo. */
+  funStats: { key: ReviewCounterKey; total: number; max: number; games: number; eligibleGames: number }[]
+  uniqueAugments: number
+  augmentProgress: { tried: number; total: number } | null
+  favoriteChampion: ReviewChampion & { games: number; wins: number }
+  favoriteAugment: { id: number; name?: string; games: number; wins: number } | null
+  lateMatch: {
+    playedAt: number
+    mine: ReviewChampion
+    ally: { name: string; champion: ReviewChampion } | null
+  } | null
+  busiestDay: {
+    /** Local 05:00 boundary, even if all games started after midnight. */
+    dayStart: number
+    startedAt: number
+    endedAt: number | null
+    results: boolean[]
+    champion: ReviewChampion
+  } | null
+  partner: {
+    name: string
+    games: number
+    wins: number
+    mine: ReviewChampion
+    theirs: ReviewChampion
+  } | null
+  highlight: {
+    stat: 'kills' | 'assists'
+    playedAt: number
+    championId: number
+    championName?: string
+    alias?: string
+    win: boolean
+    augments: ReviewAsset[]
+    items: ReviewAsset[]
+    kills: number
+    deaths: number
+    assists: number
+  }
+}
+
+export interface YearInReview {
+  year: number
+  locale: SupportedDataLocale
+  playerName: string
+  partial: 'unavailable' | 'limit' | null
+  stats: YearInReviewStats | null
+}
+
+export interface YearInReviewResult extends OperationResult {
+  data?: YearInReview
+}
+
 export interface MatchDetailSelection {
   snapshotId: string
   gameId: number
@@ -493,6 +578,7 @@ export interface ElectronEventMap {
   'app-update-status-changed': [payload: AppUpdateState]
   'locale-changed': [payload: LocaleChangedPayload]
   'match-history-updated': [payload: MatchHistoryUpdatedPayload]
+  'match-history-review-preview': [requestId: number, review: YearInReview]
   'live-advisor-key-status-changed': [payload: LiveAdvisorKeyStatus]
   'live-advisor-session-changed': [payload: LiveAdvisorSessionUpdate]
   'live-advisor-recap-ready': [payload: LiveAdvisorRecap | null]
@@ -565,6 +651,8 @@ export interface ElectronAPI {
   matchHistory: {
     getLocalSummary(): Promise<LocalMatchHistorySummaryResult>
     queryCurrent(payload?: HextechAramMatchHistoryQuery): Promise<HextechAramMatchHistoryQueryResult>
+    yearInReview(year: number, onPreview?: (review: YearInReview) => void): Promise<YearInReviewResult>
+    cancelYearInReview(): Promise<void>
     openDetail(selection: MatchDetailSelection): Promise<OperationResult>
     getDetailSnapshot(): Promise<MatchDetailSnapshotResult>
   }

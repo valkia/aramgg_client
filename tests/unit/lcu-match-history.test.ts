@@ -88,4 +88,22 @@ describe('LCU match-history reads', () => {
     await expect(service.getSummonerMatchHistory('../unsafe')).rejects.toThrow('Invalid match-history PUUID')
     expect(axios.get).not.toHaveBeenCalled()
   })
+
+  it('limits timeline reads to valid game IDs and passes the review cancellation signal to the client', async () => {
+    const service = new LCUService({ failCooldown: 0 })
+    const controller = new AbortController()
+    await expect(service.getMatchHistoryTimeline(-1, controller.signal)).rejects.toThrow('Invalid match-history game ID')
+    await expect(service.getMatchHistoryTimeline(123, AbortSignal.abort())).rejects.toThrow()
+    expect(getLcuToken).not.toHaveBeenCalled()
+    vi.mocked(getLcuToken).mockResolvedValue(['test-token', '57195', 'https://riot:test-token@127.0.0.1:57195'])
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce({ status: 200 })
+      .mockResolvedValueOnce({ status: 200, data: { frames: [] } })
+
+    await expect(service.getMatchHistoryTimeline(123, controller.signal)).resolves.toEqual({ frames: [] })
+    expect(axios.get).toHaveBeenLastCalledWith(
+      'https://127.0.0.1:57195/lol-match-history/v1/game-timelines/123',
+      expect.objectContaining({ signal: controller.signal, proxy: false }),
+    )
+  })
 })

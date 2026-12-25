@@ -1,5 +1,6 @@
 import type { SupportedDataLocale } from '../../shared/ipc-contract.ts'
 import { matchAnalysisMessages } from './match-analysis.ts'
+import { yearInReviewMessages } from './year-in-review.ts'
 import { benchEvidenceMessages } from './bench-evidence.ts'
 import { matchDetailMessages } from './match-detail.ts'
 import { championRankingsMessages } from './champion-rankings.ts'
@@ -13,6 +14,7 @@ const baseMessages = {
     mainNavigation: mainNavigationMessages['zh-CN'],
     championRankings: championRankingsMessages['zh-CN'],
     matchAnalysis: matchAnalysisMessages['zh-CN'],
+    yearInReview: yearInReviewMessages['zh-CN'],
     matchDetail: matchDetailMessages['zh-CN'],
     liveAdvisor: liveAdvisorMessages['zh-CN'],
     common: {
@@ -392,6 +394,7 @@ const baseMessages = {
     mainNavigation: mainNavigationMessages['en-US'],
     championRankings: championRankingsMessages['en-US'],
     matchAnalysis: matchAnalysisMessages['en-US'],
+    yearInReview: yearInReviewMessages['en-US'],
     matchDetail: matchDetailMessages['en-US'],
     liveAdvisor: liveAdvisorMessages['en-US'],
     common: {
@@ -451,6 +454,7 @@ const baseMessages = {
     mainNavigation: mainNavigationMessages['zh-TW'],
     championRankings: championRankingsMessages['zh-TW'],
     matchAnalysis: matchAnalysisMessages['zh-TW'],
+    yearInReview: yearInReviewMessages['zh-TW'],
     matchDetail: matchDetailMessages['zh-TW'],
     liveAdvisor: liveAdvisorMessages['zh-TW'],
     common: {
@@ -510,6 +514,7 @@ const baseMessages = {
     mainNavigation: mainNavigationMessages['ko-KR'],
     championRankings: championRankingsMessages['ko-KR'],
     matchAnalysis: matchAnalysisMessages['ko-KR'],
+    yearInReview: yearInReviewMessages['ko-KR'],
     matchDetail: matchDetailMessages['ko-KR'],
     liveAdvisor: liveAdvisorMessages['ko-KR'],
     common: {
@@ -903,7 +908,7 @@ const baseMessages = {
 
 export const messages = {
   ...baseMessages,
-  'zh-MY': baseMessages['zh-CN'],
+  'zh-MY': { ...baseMessages['zh-CN'], yearInReview: yearInReviewMessages['zh-MY'] },
 } as const satisfies Record<SupportedDataLocale, unknown>
 
 export type AppLocale = SupportedDataLocale

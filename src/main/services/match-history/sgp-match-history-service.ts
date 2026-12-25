@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { TEEMO_ID, type ReviewCounterKey } from '../../../shared/ipc-contract.ts'
 import logger from '../../modules/logger.ts'
 import type LCUService from '../lcu/lcu-service.ts'
 import { logMatchHistoryDev } from './dev-diagnostics.ts'
@@ -45,6 +46,8 @@ const SGP_MATCH_HISTORY_ORIGINS: Readonly<Record<string, string>> = Object.freez
 })
 
 type AnyRecord = Record<string, unknown>
+export type SgpReviewCounters = Partial<Record<Exclude<ReviewCounterKey, 'teemoKills'>, number>>
+type SgpSummary = AnyRecord & { reviewCounters?: SgpReviewCounters }
 type SgpRequestError = Error & { response?: { status?: number; headers?: Record<string, unknown> } }
 
 function isRecord(value: unknown): value is AnyRecord {
@@ -128,8 +131,26 @@ function compactParticipant(value: unknown): AnyRecord | null {
   }
 }
 
-/** Keep only identity, inventory and scalar scoreboard stats; omit challenge/mission payloads. */
-function compactSummary(value: AnyRecord): AnyRecord {
+function reviewCounters(player: AnyRecord): SgpReviewCounters {
+  const challenges = isRecord(player.challenges) ? player.challenges : {}
+  const counters: SgpReviewCounters = {}
+  const read = (key: keyof SgpReviewCounters, value: unknown) => {
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0x7fffffff) {
+      counters[key] = value
+    }
+  }
+  read('enemyMissingPings', player.enemyMissingPings)
+  read('snowballsHit', challenges.snowballsHit)
+  read('totalTimeSpentDead', player.totalTimeSpentDead)
+  read('skillshotsDodged', challenges.skillshotsDodged)
+  if (player.championId === TEEMO_ID) read('teemoRCasts', player.spell4Casts)
+  return counters
+}
+
+/** Never keep the full challenges/mission payloads or add review data to ordinary history. */
+function compactSummary(value: AnyRecord, reviewPuuid?: string): SgpSummary {
+  const participants: unknown[] = Array.isArray(value.participants) ? value.participants : []
+  const owner = reviewPuuid && participants.find((p): p is AnyRecord => isRecord(p) && p.puuid === reviewPuuid)
   return {
     gameId: value.gameId,
     platformId: value.platformId,
@@ -142,13 +163,12 @@ function compactSummary(value: AnyRecord): AnyRecord {
     mapId: value.mapId,
     queueId: value.queueId,
     endOfGameResult: value.endOfGameResult,
-    participants: Array.isArray(value.participants)
-      ? value.participants.map(compactParticipant).filter((participant) => participant !== null)
-      : [],
+    participants: participants.map(compactParticipant).filter((participant) => participant !== null),
+    ...(owner ? { reviewCounters: reviewCounters(owner) } : {}),
   }
 }
 
-function getSummaryGames(payload: unknown): AnyRecord[] {
+function getSummaryGames(payload: unknown, reviewPuuid?: string): SgpSummary[] {
   if (!isRecord(payload) || !Array.isArray(payload.games)) {
     throw new Error('SGP match-history response did not contain a games array')
   }
@@ -157,7 +177,7 @@ function getSummaryGames(payload: unknown): AnyRecord[] {
     if (!isRecord(entry) || !isRecord(entry.json)) {
       return []
     }
-    return [compactSummary(entry.json)]
+    return [compactSummary(entry.json, reviewPuuid)]
   })
 }
 
@@ -181,8 +201,13 @@ export class SgpMatchHistoryService {
     platformId: string,
     startIndex: number,
     count: number,
-    shouldContinue?: () => Promise<boolean>,
-  ): Promise<AnyRecord[]> {
+    options: {
+      shouldContinue?: () => Promise<boolean>
+      signal?: AbortSignal
+      includeReviewCounters?: boolean
+    } = {},
+  ): Promise<SgpSummary[]> {
+    const { shouldContinue, signal, includeReviewCounters } = options
     if (!isValidPuuid(puuid)) {
       throw new Error('Invalid SGP match-history PUUID')
     }
@@ -200,6 +225,7 @@ export class SgpMatchHistoryService {
 
     let lastError: unknown = null
     for (let attempt = 0; attempt < SGP_MAX_ATTEMPTS; attempt += 1) {
+      signal?.throwIfAborted()
       if (shouldContinue && !await shouldContinue()) {
         throw new SgpMatchHistoryInterruptedError()
       }
@@ -231,11 +257,12 @@ export class SgpMatchHistoryService {
           },
           proxy: false,
           timeout: SGP_MATCH_HISTORY_TIMEOUT_MS,
+          signal,
         })
         if (shouldContinue && !await shouldContinue()) {
           throw new SgpMatchHistoryInterruptedError()
         }
-        const games = getSummaryGames(response.data)
+        const games = getSummaryGames(response.data, includeReviewCounters ? puuid : undefined)
         logMatchHistoryDev('SGP summary request completed', {
           platformId: normalizePlatformId(platformId),
           startIndex: normalizedStartIndex,
@@ -248,6 +275,7 @@ export class SgpMatchHistoryService {
         })
         return games
       } catch (error) {
+        signal?.throwIfAborted()
         if (error instanceof SgpMatchHistoryInterruptedError) {
           throw error
         }

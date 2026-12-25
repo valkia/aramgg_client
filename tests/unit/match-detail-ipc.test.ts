@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(), owners: new Map<any, any>(), snapshots: new Map<any, any>(),
   main: { webContents: { getURL: () => 'http://localhost:5173/#/display' } },
   locale: 'zh-CN', context: { accountKey: 'account-a', platformId: 'HN1', locale: 'zh-CN' } as MatchDetailContext,
-  query: vi.fn(), open: vi.fn(), close: vi.fn(), notify: vi.fn(), prepare: vi.fn(),
+  query: vi.fn(), review: vi.fn(), open: vi.fn(), close: vi.fn(), notify: vi.fn(), prepare: vi.fn(),
 }))
 vi.mock('electron', () => ({
   app: { getPreferredSystemLanguages: () => ['en-US'] },
@@ -23,7 +23,11 @@ vi.mock('../../src/main/data-loader.ts', () => ({
 vi.mock('../../src/main/modules/app-store.ts', () => ({ default: { get: () => undefined, set: vi.fn() } }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({ getLCUServiceInstance: () => ({}) }))
 vi.mock('../../src/main/services/match-history/local-match-history-service.ts', () => ({ getLocalMatchHistoryService: vi.fn() }))
-vi.mock('../../src/main/services/match-history/hextech-aram-query-service.ts', () => ({ getHextechAramQueryService: () => ({ getCurrentContext: async () => ({ ...mocks.context }), queryCurrentWithContext: mocks.query }) }))
+vi.mock('../../src/main/services/match-history/hextech-aram-query-service.ts', () => ({
+  getHextechAramQueryService: () => ({
+    getCurrentContext: async () => ({ ...mocks.context }), queryCurrentWithContext: mocks.query, yearInReview: mocks.review,
+  }),
+}))
 vi.mock('../../src/main/modules/window-manager.ts', () => ({
   getMainWindow: () => mocks.main,
   openMatchDetailWindow: mocks.open,
@@ -43,7 +47,7 @@ beforeEach(async () => {
   vi.resetModules()
   mocks.handlers.clear(); mocks.owners.clear(); mocks.snapshots.clear()
   mocks.locale = 'zh-CN'; mocks.context = { accountKey: 'account-a', platformId: 'HN1', locale: 'zh-CN' }
-  mocks.query.mockReset(); mocks.open.mockReset(); mocks.close.mockReset()
+  mocks.query.mockReset(); mocks.review.mockReset(); mocks.open.mockReset(); mocks.close.mockReset()
   mocks.notify.mockReset(); mocks.prepare.mockReset()
   mocks.prepare.mockImplementation(async (locale: string) => ({ locale, dataVersion: 'smoke-local' }))
   mocks.query.mockImplementation(async () => ({ page, context: { ...mocks.context } }))
@@ -55,6 +59,29 @@ beforeEach(async () => {
 })
 
 describe('match detail trusted IPC and ownership', () => {
+  it('only previews the active year to its own frame and cancels the outstanding timeline reads on close', async () => {
+    const sender = event()
+    const send = vi.fn()
+    sender.senderFrame.send = send
+    Object.assign(sender.sender, { mainFrame: sender.senderFrame, once: vi.fn(), removeListener: vi.fn() })
+    const request = mocks.handlers.get('match-history-year-in-review')!
+    mocks.review.mockImplementation(async (year, signal, preview) => {
+      preview({ year })
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve()))
+      preview({ year, stale: true })
+    })
+    const first = request(sender, 2025, 1)
+    const second = request(sender, 2026, 2)
+    expect((await first).success).toBe(false)
+    await invoke('match-history-cancel-year-in-review', sender)
+    expect((await second).success).toBe(false)
+    expect(send.mock.calls).toEqual([
+      ['match-history-review-preview', 1, { year: 2025 }],
+      ['match-history-review-preview', 2, { year: 2026 }],
+    ])
+    expect(sender.sender.removeListener).toHaveBeenCalledTimes(2)
+  })
+
   it('accepts main-window selections from the last query, leaves its snapshot intact on query failure', async () => {
     const result = await invoke('match-history-query-current')
     const selection = { snapshotId: result.data.snapshotId, gameId: 1 }
@@ -70,7 +97,8 @@ describe('match detail trusted IPC and ownership', () => {
     const child = event(); child.senderFrame.top = {}
     const detached = event({ getURL: () => 'http://localhost:5173/#/display' })
     for (const invalid of [remote, child, detached]) {
-      for (const channel of ['match-history-query-current', 'match-history-open-detail', 'match-history-get-detail-snapshot']) {
+      for (const channel of ['match-history-query-current', 'match-history-open-detail', 'match-history-get-detail-snapshot',
+        'match-history-year-in-review', 'match-history-cancel-year-in-review']) {
         await expect(async () => invoke(channel, invalid)).rejects.toThrow()
       }
     }
@@ -78,7 +106,8 @@ describe('match detail trusted IPC and ownership', () => {
     await expect(async () => invoke('match-history-query-current')).rejects.toThrow('owned')
     const other = { getURL: () => 'http://localhost:5173/#/match-detail' }
     mocks.owners.set(other, { isDestroyed: () => false })
-    for (const channel of ['match-history-query-current', 'match-history-open-detail']) {
+    for (const channel of ['match-history-query-current', 'match-history-open-detail',
+      'match-history-year-in-review', 'match-history-cancel-year-in-review']) {
       await expect(async () => invoke(channel, event(other))).rejects.toThrow('Only the main window')
     }
     expect(mocks.query).not.toHaveBeenCalled()

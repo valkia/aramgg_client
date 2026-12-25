@@ -29,6 +29,7 @@ const validEvents = new Set<ElectronEventChannel>([
   'app-update-status-changed',
   'locale-changed',
   'match-history-updated',
+  'match-history-review-preview',
   'live-advisor-key-status-changed',
   'live-advisor-session-changed',
   'live-advisor-recap-ready',
@@ -64,6 +65,7 @@ const once = <K extends ElectronEventChannel>(
   return () => ipcRenderer.removeListener(channel, handler)
 }
 
+let reviewSequence = 0
 const electronAPI: ElectronAPI = {
   store: {
     get: (key) => ipcRenderer.invoke('store-get', key),
@@ -129,6 +131,18 @@ const electronAPI: ElectronAPI = {
   matchHistory: {
     getLocalSummary: () => ipcRenderer.invoke('match-history-get-local-summary'),
     queryCurrent: (payload) => ipcRenderer.invoke('match-history-query-current', payload),
+    yearInReview: async (year, onPreview) => {
+      const requestId = ++reviewSequence
+      const off = onPreview && on('match-history-review-preview', (id, preview) => {
+        if (id === requestId) onPreview(preview)
+      })
+      try {
+        return await ipcRenderer.invoke('match-history-year-in-review', year, onPreview ? requestId : undefined)
+      } finally {
+        off?.()
+      }
+    },
+    cancelYearInReview: () => ipcRenderer.invoke('match-history-cancel-year-in-review'),
     openDetail: (selection) => ipcRenderer.invoke('match-history-open-detail', selection),
     getDetailSnapshot: () => ipcRenderer.invoke('match-history-get-detail-snapshot'),
   },

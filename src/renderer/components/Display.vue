@@ -35,6 +35,7 @@
                 v-show="activeSection === 'home'" id="main-panel-home"
                 class="hex-scroll" role="tabpanel" aria-labelledby="main-tab-home" tabindex="0"
             >
+                <YearInReviewEntry v-if="activeSection === 'home'" :year="reviewYear" @click="openReview" />
                 <div class="home-overview-bar">
                     <div class="min-w-0">
                         <span class="section-kicker">{{ t('display.runningStatus') }}</span>
@@ -464,17 +465,21 @@
                 @close="closePostGameShare"
             />
 
-            <button
-                v-if="activeSection !== 'home' && shouldShowPostGameFloatingShare && !feedbackOpen"
-                class="post-game-floating-share"
-                type="button"
-                :title="t('display.shareReport')"
-                :disabled="postGameShareLoading"
-                @click="openPostGameShareFromFloatingButton"
-            >
-                <Share2 class="icon" />
-                <span>{{ postGameShareFloatingLabel }}</span>
-            </button>
+            <div v-if="activeSection !== 'home' && !feedbackOpen" class="floating-actions">
+                <button
+                    v-if="shouldShowPostGameFloatingShare"
+                    class="post-game-floating-share"
+                    type="button"
+                    :title="t('display.shareReport')"
+                    :disabled="postGameShareLoading"
+                    @click="openPostGameShareFromFloatingButton"
+                >
+                    <Share2 class="icon" />
+                    <span>{{ postGameShareFloatingLabel }}</span>
+                </button>
+                <YearInReviewEntry compact :year="reviewYear" @click="openReview" />
+            </div>
+            <YearInReviewDialog v-if="reviewOpen" :year="reviewYear" @close="reviewOpen = false" />
 
             <FeedbackWidget
                 v-show="activeSection !== 'home' || feedbackOpen"
@@ -486,7 +491,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import YearInReviewEntry from './YearInReviewEntry.vue'
+import { getReviewYear } from '../../shared/year-in-review.ts'
 import ItemSetInstaller from './ItemSetInstaller.vue'
 import OverlayPreferences from './OverlayPreferences.vue'
 import LiveAdvisorConfig from './LiveAdvisorConfig.vue'
@@ -536,6 +543,13 @@ const testStatus = ref(null)
 const showRecapPreview = ref(false)
 let testStatusTimer = null
 const activeSection = ref('home')
+const YearInReviewDialog = defineAsyncComponent(() => import('./YearInReviewDialog.vue'))
+const reviewOpen = ref(false)
+const reviewYear = ref(getReviewYear())
+function openReview() {
+    reviewYear.value = getReviewYear()
+    reviewOpen.value = true
+}
 const { t } = useI18n()
 const versionInfo = ref(null)
 const showQuitConfirm = ref(false)
@@ -1091,6 +1105,7 @@ onMounted(() => {
     loadManualLolPath()
     removeQuitConfirmListener = electronAPI.events.on('quit-confirm-requested', confirmQuitApp)
     removeLocaleChangedListener = electronAPI.events.on('locale-changed', ({ locale } = {}) => {
+        reviewOpen.value = false
         if (locale) {
             selectedLocale.value = locale
             activeLocale.value = locale
@@ -1980,11 +1995,17 @@ onBeforeUnmount(() => {
     color: rgba(215, 228, 241, 0.62);
 }
 
-.post-game-floating-share {
+.floating-actions {
     position: absolute;
     right: 16px;
     bottom: 130px;
     z-index: 8;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.post-game-floating-share {
     width: 128px;
     height: 44px;
     display: inline-flex;

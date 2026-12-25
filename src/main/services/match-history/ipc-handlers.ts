@@ -3,6 +3,7 @@ import type {
   HextechAramMatchHistoryQueryResult,
   LocalMatchHistorySummaryResult,
   MatchDetailSnapshotResult,
+  YearInReviewResult,
 } from '../../../shared/ipc-contract.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import logger from '../../modules/logger.ts'
@@ -44,6 +45,38 @@ async function getSummaryFailure(error: unknown): Promise<LocalMatchHistorySumma
 }
 
 export function registerMatchHistoryIpcHandlers(): void {
+  let reviewRequest: AbortController | undefined
+  ipcMain.handle('match-history-cancel-year-in-review', (event) => {
+    assertMainWindow(event.sender)
+    reviewRequest?.abort()
+  })
+
+  ipcMain.handle('match-history-year-in-review', async (event, year: number, requestId?: number): Promise<YearInReviewResult> => {
+    assertMainWindow(event.sender)
+    reviewRequest?.abort()
+    const request = new AbortController()
+    reviewRequest = request
+    const frame = event.senderFrame
+    const cancel = () => request.abort()
+    event.sender.once('destroyed', cancel)
+    try {
+      const service = getHextechAramQueryService(getLCUServiceInstance())
+      const data = await service.yearInReview(year, request.signal, Number.isSafeInteger(requestId) ? preview => {
+        request.signal.throwIfAborted()
+        assertMainWindow(event.sender)
+        if (!frame || frame !== event.sender.mainFrame) throw new MatchDetailSnapshotExpiredError()
+        frame.send('match-history-review-preview', requestId, preview)
+      } : undefined)
+      request.signal.throwIfAborted()
+      return { success: true, data }
+    } catch (error) {
+      return { success: false, errorCode: error instanceof MatchDetailSnapshotExpiredError ? 'snapshot-invalid' : 'unavailable' }
+    } finally {
+      event.sender.removeListener('destroyed', cancel)
+      if (reviewRequest === request) reviewRequest = undefined
+    }
+  })
+
   ipcMain.handle('match-history-get-local-summary', async () => {
     try {
       return {
