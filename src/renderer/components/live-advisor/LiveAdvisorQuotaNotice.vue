@@ -20,7 +20,8 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { trackAnalyticsEvent } from '../../services/analytics.ts'
 import { useI18n } from 'vue-i18n'
 import { mapClientLocaleToApiLocale } from '../../../shared/api-locale'
 import { ExternalLink, RefreshCw } from 'lucide-vue-next'
@@ -31,16 +32,19 @@ const { t, locale } = useI18n()
 const checking = ref(false)
 const message = ref('')
 
+onMounted(() => trackAnalyticsEvent('advisor_quota_notice'))
 async function refresh() {
   if (checking.value) return
   checking.value = true
   message.value = ''
   try {
     const result = await electronAPI.liveAdvisor.refreshQuota()
+    trackAnalyticsEvent('advisor_quota_refresh', { outcome: result.success ? 'restored' : result.error === 'quota_exceeded' ? 'low' : 'failed' })
     if (!result.success) {
       message.value = result.error === 'quota_exceeded' ? 'liveAdvisor.quotaStillLow' : 'liveAdvisor.quotaCheckFailed'
     }
   } catch {
+    trackAnalyticsEvent('advisor_quota_refresh', { outcome: 'failed' })
     message.value = 'liveAdvisor.quotaCheckFailed'
   } finally {
     checking.value = false
@@ -48,9 +52,10 @@ async function refresh() {
 }
 
 function openPortal() {
+  trackAnalyticsEvent('advisor_quota_click')
   const lang = mapClientLocaleToApiLocale(locale.value)
   window.addEventListener('focus', refresh, { once: true })
-  void electronAPI.shell.openExternal(`${props.apiOrigin}/developer.html?locale=${lang}&source=client`)
+  void electronAPI.shell.openExternal(`${props.apiOrigin}/developer.html?locale=${lang}&source=client&action=topup&reason=advisor_quota&billing_tab=pack&sku=pack_5000`)
 }
 
 onBeforeUnmount(() => window.removeEventListener('focus', refresh))

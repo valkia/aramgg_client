@@ -124,7 +124,7 @@ describe('live advisor UI redesign & tier augment targets', () => {
     await flushPromises()
     expect(panel.text()).toContain('不足 3 点')
     await button('管理额度').trigger('click')
-    expect(mocks.openExternal).toHaveBeenCalledWith('https://data.dtodo.cn/developer.html?locale=zh-CN&source=client')
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://data.dtodo.cn/developer.html?locale=zh-CN&source=client&action=topup&reason=advisor_quota&billing_tab=pack&sku=pack_5000')
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     window.dispatchEvent(new Event('focus'))

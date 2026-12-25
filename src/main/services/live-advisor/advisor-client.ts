@@ -11,6 +11,8 @@ import type {
   LiveAdvisorResponse,
 } from '../../../shared/live-advisor-types.ts'
 
+import packageInfo from '../../../../package.json' with { type: 'json' }
+
 const DEFAULT_TIMEOUT_MS = 45_000
 type AdvisorTransport = NonNullable<LiveAdvisorAnalyzeResult['transport']>
 
@@ -85,6 +87,7 @@ async function sendAdvisorRequest(
   options: { transport: AdvisorTransport; proxyUrl?: string; fetchOverride?: typeof globalThis.fetch },
 ): Promise<{ status: number; headers: Headers; payload: unknown }> {
   const { transport, proxyUrl, fetchOverride } = options
+  headers = { ...headers, 'x-aramgg-client-version': packageInfo.version }
 
   let fetchFn: ((input: string, init: Parameters<typeof globalThis.fetch>[1]) => Promise<Response>) | undefined = fetchOverride
   if (transport === 'system-network') {

@@ -240,6 +240,7 @@ describe('advisor-client', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4)
     for (const [url, init] of fetchImpl.mock.calls) {
       expect(url).toBe('https://data.dtodo.cn/api/v1/en/champions.json')
+      expect(new Headers(init?.headers).get('x-aramgg-client-version')).toMatch(/^\d+\.\d+\.\d+$/)
       expect(init).toMatchObject({ method: 'HEAD', redirect: 'error', headers: { authorization: 'Bearer test' } })
       expect(init?.body).toBeUndefined()
     }

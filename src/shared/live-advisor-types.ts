@@ -265,6 +265,8 @@ export type LiveAdvisorErrorCode =
   | 'upstream_error'
 
 export interface LiveAdvisorAnalyzeResult {
+  observationId?: string
+  durationMs?: number
   success: boolean
   data?: LiveAdvisorResponse
   snapshot?: LiveAdvisorMatchSnapshot

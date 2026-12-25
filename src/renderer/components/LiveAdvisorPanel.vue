@@ -91,6 +91,7 @@ import LiveAdvisorControls from './live-advisor/LiveAdvisorControls.vue'
 import LiveAdvisorLocalCandidates from './live-advisor/LiveAdvisorLocalCandidates.vue'
 import LiveAdvisorQuickCard from './live-advisor/LiveAdvisorQuickCard.vue'
 import LiveAdvisorQuotaNotice from './live-advisor/LiveAdvisorQuotaNotice.vue'
+import { trackAnalyticsEvent } from '../services/analytics.ts'
 import LiveAdvisorResult from './live-advisor/LiveAdvisorResult.vue'
 import {
   buildCompactAugments,
@@ -199,9 +200,20 @@ async function refreshSnapshot() {
   } finally { loadingSnapshot.value = false }
 }
 
+const reportedResults = new Set<string>()
 function applyResult(result: LiveAdvisorAnalyzeResult) {
   lastResult.value = result
   if (result.quota) quota.value = result.quota
+  if (!props.preview && result.observationId && !reportedResults.has(result.observationId)) {
+    reportedResults.add(result.observationId)
+    if (reportedResults.size > 100) reportedResults.delete(reportedResults.values().next().value!)
+    const ms = result.durationMs ?? 0
+    trackAnalyticsEvent('advisor_panel_result', {
+      outcome: result.success && result.data ? 'ready' : result.errorCode ?? 'unknown',
+      http_status: result.httpStatus, latency_bucket: ms < 1000 ? 'lt1s' : ms < 5000 ? '1_5s' : 'ge5s',
+      sample: result.snapshot?.source !== 'live-client',
+    })
+  }
   if (result.success && result.data) {
     advice.value = result.data
     adviceSnapshot.value = result.snapshot ?? null

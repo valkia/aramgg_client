@@ -292,6 +292,9 @@ export async function analyzeLiveMatch(
     snapshot,
   })
   const clientDurationMs = Date.now() - requestStartedAt
+  // 仅供界面对同一结果去重，不随统计上传。
+  result.observationId = globalThis.crypto.randomUUID()
+  result.durationMs = clientDurationMs
   const logPayload = summarizeAnalyzeResultForLog({ result, endpointUrl, clientDurationMs })
 
   if (result.success) {
