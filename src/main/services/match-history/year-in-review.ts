@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { REVIEW_COUNTER_KEYS, TEEMO_ID, type ReviewAsset, type YearInReview, type YearInReviewStats } from '../../../shared/ipc-contract.ts'
 import type { HextechAramQueryLabels } from './hextech-aram-query-service.ts'
+import { matchAugment } from './historical-augments.ts'
 import { normalizeGame } from './local-match-history-service.ts'
 import { SGP_MATCH_HISTORY_MAX_PAGE_SIZE, type SgpMatchHistoryService, type SgpReviewCounters } from './sgp-match-history-service.ts'
 import { isHextechAramGame } from './statistics.ts'
@@ -194,7 +195,7 @@ function summarize(entries: Entry[], labels: HextechAramQueryLabels, day: YearIn
     assists += player.assists
     countPick(champions, player.championId, player.win, labels.champions?.get(player.championId)?.name)
     for (const id of new Set(player.augments)) {
-      countPick(augments, id, player.win, labels.augments?.get(id)?.name)
+      countPick(augments, id, player.win, matchAugment(labels, id)?.name)
     }
     if (player.kills > mostKills.player.kills) mostKills = entry
     if (player.assists > mostAssists.player.assists) mostAssists = entry
@@ -222,7 +223,7 @@ function summarize(entries: Entry[], labels: HextechAramQueryLabels, day: YearIn
     highlight: {
       stat, playedAt: at, championId: player.championId, championName: labels.champions?.get(player.championId)?.name,
       alias: labels.champions?.get(player.championId)?.alias, win: player.win,
-      augments: [...new Set(player.augments)].slice(0, 6).map(id => ({ id, name: labels.augments?.get(id)?.name })),
+      augments: [...new Set(player.augments)].slice(0, 6).map(id => ({ id, name: augments.get(id)?.name })),
       items: player.items.slice(0, 6).map(id => ({ id, name: labels.items?.get(id)?.name })),
       kills: player.kills, deaths: player.deaths, assists: player.assists,
     },
@@ -246,7 +247,7 @@ export async function loadHighlightIcons(stats: YearInReviewStats, labels: Hexte
     }
   }
   await Promise.all([
-    ...stats.highlight.augments.map(asset => load(asset, labels.augments?.get(asset.id)?.iconUrl)),
+    ...stats.highlight.augments.map(asset => load(asset, matchAugment(labels, asset.id)?.iconUrl)),
     ...stats.highlight.items.map(asset => load(asset, labels.items?.get(asset.id)?.iconUrl)),
   ])
   signal.throwIfAborted()
@@ -282,10 +283,13 @@ export async function collectYearInReview(options: {
     }
     // Pages can overlap. A sparse repeat must not erase an earlier observation.
     const previous = entries.get(game.gameId)
+    const recordedPlayer = !player.augments.length && previous?.player.augments.length
+      ? { ...player, augments: previous.player.augments }
+      : player
     const enemyTeemo = game.participants.find(p => p.championId === TEEMO_ID && p.teamId > 0 &&
       player.teamId > 0 && p.teamId !== player.teamId && p.participantId !== player.participantId)
     entries.set(game.gameId, {
-      at: game.gameCreation, seconds: game.gameDuration, player, allies,
+      at: game.gameCreation, seconds: game.gameDuration, player: recordedPlayer, allies,
       counters: { ...previous?.counters, ...counters }, enemyTeemo,
     })
   }

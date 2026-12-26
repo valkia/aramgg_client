@@ -12,6 +12,8 @@ const locales = ['zh-CN', 'en-US', 'zh-TW', 'ko-KR', 'zh-MY']
 const names = ['鞋子', 'Boots', '鞋子', '장화', '鞋子']
 const descriptions = ['移动速度', 'Move speed', '跑速', '이동 속도', '移动速度']
 const championNames = ['蒙多医生', 'Dr. Mundo', '蒙多醫生', '문도 박사', '蒙多医生']
+const retiredNames = ['残暴之力', 'The Brutalizer', '兇殘之柄', '야수화', '残暴之力']
+const retiredIcon = 'https://cdn.dtodo.cn/hextech/augment-icons/thebrutalizer_large.png'
 const puuid = '11111111-1111-1111-1111-111111111111'
 const attemptedUrls = []
 const summaryRequests = []
@@ -56,6 +58,7 @@ try {
   const { default: axios } = await import('axios')
   // Exercise the real SGP compaction + query mapping while blocking the network boundary.
   mock.method(axios, 'get', async (url, options) => {
+    if (url === retiredIcon) return { data: Buffer.from('89504e470d0a1a0a', 'hex') }
     assert.equal(url, `https://hn1-k8s-sgp.lol.qq.com:21019/match-history-query/v1/products/lol/player/${puuid}/SUMMARY`)
     assert.deepEqual(options.params, { startIndex: 0, count: requestCount, tag: 'q_2400', tagsQueryType: 'AND' })
     summaryRequests.push(url)
@@ -63,7 +66,7 @@ try {
       gameId: 1, gameCreation: new Date(reviewYear, 0, 1).getTime(), gameDuration: 900, gameMode: 'KIWI', queueId: 2400,
       participants: Array.from({ length: 10 }, (_, index) => ({
         participantId: index + 1, puuid: index === 0 ? puuid : `other-player-${index}`, championId: 36,
-        teamId: index < 5 ? 100 : 200, win: index < 5, item0: 1001, item1: 9999, playerAugment1: 18,
+        teamId: index < 5 ? 100 : 200, win: index < 5, item0: 1001, item1: 9999, playerAugment1: 18, playerAugment2: 1082,
         kills: 2, deaths: 1, assists: 4, totalDamageDealtToChampions: 1_000, totalDamageTaken: 2_000,
         totalHeal: 300, totalHealsOnTeammates: 50, damageDealtToTurrets: 700, damageDealtToBuildings: 900,
         goldEarned: 6_000, totalMinionsKilled: 45, neutralMinionsKilled: 0, summoner1Id: 4, summoner2Id: 32,
@@ -87,6 +90,7 @@ try {
     ])
     assert.deepEqual(match.augments, [
       { id: 18, name: `Lotus ${locale}`, description: descriptions[index], rarity: 'kGold' },
+      { id: 1082, name: retiredNames[index], iconUrl: retiredIcon },
     ])
     assert.deepEqual(match.participants[0].items, match.items)
     assert.deepEqual(match.participants[0].augments, match.augments)
@@ -106,6 +110,10 @@ try {
     assert.equal(review.stats.months[0], 1)
     assert.equal(review.stats.favoriteChampion.name, championNames[index])
     assert.equal(review.stats.favoriteAugment.name, `Lotus ${locale}`)
+    assert.equal(review.stats.uniqueAugments, 2)
+    assert.deepEqual(review.stats.augmentProgress, { tried: 1, total: 1 })
+    assert.equal(review.stats.highlight.augments[1].name, retiredNames[index])
+    assert.match(review.stats.highlight.augments[1].image, /^data:image\/png;base64,/)
     assert.equal(review.stats.highlight.kills, 2)
     assert.equal(review.partial, null)
     assert.equal(JSON.stringify(review).includes(puuid), false)

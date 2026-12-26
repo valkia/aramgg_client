@@ -6,7 +6,7 @@ import { getLocalMatchHistoryService, normalizeGame } from '../../src/main/servi
 import { HextechAramQueryService } from '../../src/main/services/match-history/hextech-aram-query-service.ts'
 import { SgpMatchHistoryService } from '../../src/main/services/match-history/sgp-match-history-service.ts'
 import type LCUService from '../../src/main/services/lcu/lcu-service.ts'
-import { availableKinds, loadReviewArtwork, reviewContent } from '../../src/renderer/services/year-in-review.ts'
+import { availableKinds, loadReviewArtwork, loadReviewImages, reviewContent } from '../../src/renderer/services/year-in-review.ts'
 import { messages } from '../../src/renderer/i18n/messages.ts'
 import type { SupportedDataLocale } from '../../src/shared/ipc-contract.ts'
 import { getReviewYear } from '../../src/shared/year-in-review.ts'
@@ -20,7 +20,7 @@ const start = new Date(year, 0, 1).getTime()
 const end = new Date(year + 1, 0, 1).getTime()
 const puuid = '11111111-1111-1111-1111-111111111111'
 const platformId = 'HN1'
-const labels = { champions: new Map([[103, { name: 'Ahri', alias: 'Ahri' }]]), augments: new Map([[18, { name: 'Lotus' }]]) }
+const labels = { locale: 'zh-CN' as const, champions: new Map([[103, { name: 'Ahri', alias: 'Ahri' }]]), augments: new Map([[18, { name: 'Lotus' }]]) }
 function game(id: number, time = start + id, player = {}) {
   return {
     gameId: id, gameMode: 'KIWI', gameCreation: time, gameDuration: 900,
@@ -239,16 +239,57 @@ describe('year in review', () => {
     expect(reviewContent(full, false, translate)?.pingSummary).toBe('')
   })
 
-  it('uses Malaysian augment terminology for empty and unknown highlight entries', async () => {
+  it('keeps unknown picks in the stats but omits numeric placeholders from the shared highlight', async () => {
     const locale = 'zh-MY'
     const { t } = createI18n({ legacy: false, locale, messages }).global
     const { stats } = await query(vi.fn().mockResolvedValue([game(1, start, { playerAugment1: 9999, playerAugment2: 0 })]))
     const review = { year, locale, stats, playerName: '', partial: null } as const
     const card = reviewContent(review, false, (key, params) => t(key, params || {}), 'highlight')!
+    expect(stats?.favoriteAugment).toMatchObject({ id: 9999, games: 1 })
     expect(card.emptyAugments).toBe('无增幅装置记录')
-    expect(card.augment).toBe('增幅装置 #9999')
-    expect(card.augments).toEqual(['增幅装置 #9999'])
-    expect(card.caption).toContain('增幅装置 #9999')
+    expect(card.augment).toBe('—')
+    expect(card.augmentRecord).toBe('')
+    expect(card.augments).toEqual([])
+    expect(card.caption).not.toContain('#9999')
+  })
+
+  it('keeps retired augments on the record game and aligns icons after skipping unknown slots', async () => {
+    const result = await query(vi.fn().mockResolvedValue([
+      game(1, start, { kills: 34, playerAugment1: 9999, playerAugment2: 1082, playerAugment3: 18, playerAugment4: 1082 }),
+      game(2, start + 1, { playerAugment1: 1082, playerAugment2: 0 }),
+    ]))
+    const stats = result.stats!
+    expect(stats.favoriteAugment).toMatchObject({ id: 1082, name: '残暴之力', games: 2 })
+    expect(stats.augmentProgress).toEqual({ tried: 1, total: 1 })
+    expect(stats.uniqueAugments).toBe(3)
+    const { signal } = new AbortController()
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: Buffer.from('89504e470d0a1a0a', 'hex') })
+    await loadHighlightIcons(stats, labels, signal)
+    const locale = 'zh-CN'
+    const { t } = createI18n({ legacy: false, locale, messages }).global
+    const card = reviewContent({ year, locale, playerName: '', ...result }, false, (key, params) => t(key, params || {}), 'highlight')!
+    expect(card.title).toBe('34 / 1 / 9')
+    expect(card.augment).toBe('残暴之力')
+    expect(card.augments).toEqual(['残暴之力', 'Lotus'])
+    expect(card.caption).toContain('残暴之力  /  Lotus')
+    expect(card.caption).not.toMatch(/#1082|#9999/)
+    vi.stubGlobal('Image', class { naturalWidth = 16; naturalHeight = 16; decode = async () => {} })
+    const images = await loadReviewImages(stats, signal).highlight
+    expect(images.augments).toMatchObject([{ src: stats.highlight.augments[1].image }, null])
+  })
+
+  it('prefers the active catalog when an old pick returns, even if its icon cannot load', async () => {
+    const active = { ...labels, augments: new Map([[1082, { name: 'Current name', iconUrl: 'https://cdn.dtodo.cn/hextech/augment-icons/current.png' }]]) }
+    const { signal } = new AbortController()
+    const { stats } = await collectYearInReview({
+      year, puuid, platformId, signal, labels: active, localGames: [],
+      sgp: { getHextechAramSummaries: vi.fn().mockResolvedValue([game(1, start, { playerAugment1: 1082, playerAugment2: 0 })]) },
+    })
+    const get = vi.spyOn(axios, 'get').mockRejectedValue(new Error('offline'))
+    await loadHighlightIcons(stats!, active, signal)
+    expect(get).toHaveBeenCalledWith(active.augments.get(1082)!.iconUrl, expect.anything())
+    expect(stats?.highlight.augments).toEqual([{ id: 1082, name: 'Current name' }])
+    expect(stats?.augmentProgress).toEqual({ tried: 1, total: 1 })
   })
 
   it('selects English plurals before formatting counts for the poster, details and share text', async () => {
@@ -316,6 +357,18 @@ describe('year in review', () => {
     const load = vi.fn().mockResolvedValue(Array.from({ length: 200 }, (_, i) => game(i + 1)))
     expect(await query(load, [game(2), game(201)])).toMatchObject({ partial: 'limit', stats: { games: 201 } })
     expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps picks from the same local game when the remote summary has no augment slots', async () => {
+    const local = [game(1, start, { playerAugment1: 1082, playerAugment2: 0 }), game(2)]
+    const { stats } = await query(vi.fn().mockResolvedValue([
+      game(1, start, { kills: 35, playerAugment1: 0, playerAugment2: 0 }),
+      game(2, start + 1, { playerAugment1: 1009, playerAugment2: 0 }),
+    ]), local)
+    expect(stats?.games).toBe(2)
+    expect(stats?.highlight).toMatchObject({ kills: 35, augments: [{ id: 1082, name: '残暴之力' }] })
+    expect(stats?.augmentProgress).toEqual({ tried: 0, total: 1 })
+    expect(stats?.uniqueAugments).toBe(2)
   })
 
   it('returns partial data on outages, distinguishes an empty year, and never returns a cancelled report', async () => {

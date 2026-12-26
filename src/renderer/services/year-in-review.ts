@@ -14,6 +14,14 @@ function visibleFunStats(stats: YearInReviewStats) {
   return counters.filter(row => row.key !== hidden)
 }
 
+// Keep the same order for the poster's labels, decoded icons and copied caption.
+function visibleAugments(highlight: YearInReviewStats['highlight']) {
+  return highlight.augments.flatMap(asset => {
+    const name = asset.name?.trim()
+    return name ? [{ ...asset, name }] : []
+  })
+}
+
 export function availableKinds(stats: YearInReviewStats) {
   return reviewKinds.filter(kind => {
     if (kind === 'late') return stats.lateGames > 0 && !!stats.lateMatch
@@ -117,7 +125,7 @@ export function reviewContent(
   let facts = [gamesFact, championsFact, [label, count]]
   let story: string[] = []
   let results: boolean[] = []
-  const augments = highlight.augments.map(({ id, name }) => name || t('matchHistory.augmentFallback', { id }))
+  const augments = visibleAugments(highlight).map(asset => asset.name)
   const items = highlight.items.map(({ id, name }) => name || t('matchHistory.itemFallback', { id }))
   const counters = visibleFunStats(stats)
   const teemoStat = findTeemoStat(counters)
@@ -230,8 +238,8 @@ export function reviewContent(
     },
     augments, items, emptyAugments: t('matchHistory.noAugments'), emptyItems: t('matchHistory.noItems'),
     champion, championRecord: msg('record', { games: favoriteChampion.games, wins: favoriteChampion.wins }),
-    augment: favoriteAugment ? favoriteAugment.name || t('matchHistory.augmentFallback', { id: favoriteAugment.id }) : '—',
-    augmentRecord: favoriteAugment ? msg('record', { games: favoriteAugment.games, wins: favoriteAugment.wins }) : '',
+    augment: favoriteAugment?.name || '—',
+    augmentRecord: favoriteAugment?.name ? msg('record', { games: favoriteAugment.games, wins: favoriteAugment.wins }) : '',
     winRatio, metrics: [gamesFact, rateFact, championsFact, durationFact],
     months, peak: msg('peak', { month, count: peak }), scope, period,
   }
@@ -323,7 +331,7 @@ export function loadReviewImages(stats: YearInReviewStats, signal: AbortSignal, 
     run: portraits(busiestDay ? [busiestDay.champion] : []),
     highlight: Promise.all([
       covers([{ id: highlight.championId, alias: highlight.alias }]),
-      Promise.all(highlight.augments.map(decode)),
+      Promise.all(visibleAugments(highlight).map(decode)),
       Promise.all(highlight.items.map(decode)),
     ]).then(([covers, augments, items]) => ({ covers, augments, items })),
   }

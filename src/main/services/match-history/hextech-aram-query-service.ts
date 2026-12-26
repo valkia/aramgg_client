@@ -13,6 +13,7 @@ import logger from '../../modules/logger.ts'
 import type LCUService from '../lcu/lcu-service.ts'
 import { getLocalMatchHistoryService, normalizeGame } from './local-match-history-service.ts'
 import { collectYearInReview, loadHighlightIcons } from './year-in-review.ts'
+import { matchAugment } from './historical-augments.ts'
 import { isHextechAramGame } from './statistics.ts'
 import { SgpMatchHistoryService } from './sgp-match-history-service.ts'
 import type { StoredMatchHistoryGame } from './types.ts'
@@ -34,6 +35,7 @@ type AssetLabel = {
 }
 
 export type HextechAramQueryLabels = {
+  locale?: SupportedDataLocale
   champions?: ReadonlyMap<number, AssetLabel>
   augments?: ReadonlyMap<number, AssetLabel>
   items?: ReadonlyMap<number, AssetLabel>
@@ -108,8 +110,7 @@ function getBootstrapPlatformId(payload: unknown): string {
   return ''
 }
 
-function toAsset(id: number, labels?: ReadonlyMap<number, AssetLabel>): HextechAramMatchHistoryAsset {
-  const label = labels?.get(id)
+function toAsset(id: number, label?: AssetLabel): HextechAramMatchHistoryAsset {
   return {
     id,
     ...(label?.name ? { name: label.name } : {}),
@@ -144,8 +145,8 @@ function toMatch(
     deaths: participant.deaths,
     assists: participant.assists,
     result: isRemake ? 'remake' : participant.win ? 'win' : 'loss',
-    augments: participant.augments.map((id) => toAsset(id, labels.augments)),
-    items: participant.items.map((id) => toAsset(id, labels.items)),
+    augments: participant.augments.map((id) => toAsset(id, matchAugment(labels, id))),
+    items: participant.items.map((id) => toAsset(id, labels.items?.get(id))),
     participants: toParticipants(game, rawGame, currentPuuid, labels),
   }
 }
@@ -205,8 +206,8 @@ function toParticipants(
       tripleKills: optionalStat(stats?.tripleKills),
       quadraKills: optionalStat(stats?.quadraKills),
       pentaKills: optionalStat(stats?.pentaKills),
-      items: participant.items.map((id) => toAsset(id, labels.items)),
-      augments: participant.augments.map((id) => toAsset(id, labels.augments)),
+      items: participant.items.map((id) => toAsset(id, labels.items?.get(id))),
+      augments: participant.augments.map((id) => toAsset(id, matchAugment(labels, id))),
     }
   })
 }
@@ -373,6 +374,7 @@ export class HextechAramQueryService {
         loadItems(locale),
       ])
       return {
+        locale,
         champions: new Map(champions.map((champion: AnyRecord) => [
           Number(champion.championId ?? champion.id),
           {
@@ -402,7 +404,7 @@ export class HextechAramQueryService {
       }
     } catch (error) {
       logger.debug('[match-history] query labels unavailable:', error instanceof Error ? error.message : String(error))
-      return {}
+      return { locale }
     }
   }
 }
