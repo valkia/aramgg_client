@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   onTencentCandidates: null as null | ((timing: { observedAt: number; receivedAt: number }) => void),
   captureScreenshot: vi.fn(),
   captureWindowsGame: vi.fn(),
+  warmupWindowsGameCapture: vi.fn(),
   stopWindowsGameCapture: vi.fn(),
   analyzeScreenshot: vi.fn(),
   analyzeScreenshotGate: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock('../../src/main/screenshot.ts', () => ({
 
 vi.mock('../../src/main/modules/windows-game-capture.ts', () => ({
   captureWindowsGame: mocks.captureWindowsGame,
+  warmupWindowsGameCapture: mocks.warmupWindowsGameCapture,
   stopWindowsGameCapture: mocks.stopWindowsGameCapture,
 }))
 
@@ -275,6 +277,66 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     service.stop()
     expect(service.getConfig().systemCpuPercent).toBeNull()
     expect(mocks.stopWindowsGameCapture).toHaveBeenCalled()
+  })
+
+  it('only preloads native capture for automatic in-game analysis with screen capture enabled', async () => {
+    vi.useFakeTimers()
+    const service = autoScreenshotService
+    service.reset()
+    service.setGameflowPhase('GameStart')
+    service.setConfig({ enableAnalysis: true, preferScreenCapture: true })
+    await service.start(500, 'gameflow')
+    expect(mocks.warmupWindowsGameCapture).not.toHaveBeenCalled()
+    service.setGameflowPhase('InProgress')
+    expect(mocks.warmupWindowsGameCapture).toHaveBeenCalledOnce()
+    expect(mocks.captureWindowsGame).not.toHaveBeenCalled()
+    mocks.stopWindowsGameCapture.mockClear()
+    service.setConfig({ preferScreenCapture: false })
+    expect(mocks.stopWindowsGameCapture).toHaveBeenCalledOnce()
+    service.setConfig({ preferScreenCapture: true })
+    expect(mocks.warmupWindowsGameCapture).toHaveBeenCalledTimes(2)
+    service.stop()
+    await service.start(500, 'manual')
+    expect(mocks.warmupWindowsGameCapture).toHaveBeenCalledTimes(2)
+  })
+
+  it('优先检查连续重投的小图，放弃超时旧帧的整屏回退', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.preferScreenCapture = true
+    service.captureMode = 'active-selection'
+    service.interval = 500
+    service.pendingFullCapture = false
+    mocks.captureWindowsGame.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(null), 600)))
+    mocks.captureScreenshot.mockImplementation(() => new Promise(resolve =>
+      setTimeout(() => resolve({ success: true, buffer: Buffer.from('gate') }), 730)))
+    mocks.analyzeScreenshotGate.mockResolvedValue({ success: true, likely: true, rerollVisible: true, slotCount: 3 })
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+    const reroll = (ids: number[]) => {
+      mocks.tencentSource.getCandidates.mockReturnValue(ids.map(id => ({ id })))
+      mocks.onTencentCandidates!({ observedAt: Date.now(), receivedAt: Date.now() })
+    }
+    service._scheduleNextCapture(0, service.runId)
+    await vi.advanceTimersByTimeAsync(578)
+    reroll([2083, 3078, 1336])
+    await vi.advanceTimersByTimeAsync(1006)
+    expect(service.lastDetectedAugmentIds).toEqual(['2083', '3078', '1336'])
+    reroll([2083, 3078, 3116])
+    await vi.advanceTimersByTimeAsync(1620)
+    expect(service.lastDetectedAugmentIds).toEqual(['2083', '3078', '3116'])
+    expect(notify).toHaveBeenCalledTimes(2)
+    expect(mocks.captureScreenshot.mock.calls[0][0].thumbnailSize).toEqual({ width: 640, height: 360 })
+    expect(mocks.analyzeScreenshotGate).toHaveBeenCalledTimes(2)
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+
+  it('does not start a desktop fallback if the game ended while a native request was pending', async () => {
+    const service = createRunningIdleService()
+    service.preferScreenCapture = true
+    const capture = service._captureScreenshot()
+    service.setGameflowPhase('WaitingForStats')
+    expect(await capture).toMatchObject({ success: false, error: 'capture-stopped' })
+    expect(mocks.captureScreenshot).not.toHaveBeenCalled()
   })
 
   it('整机高负载时腾讯新候选仍立即唤醒小图检查，无需 OCR', async () => {

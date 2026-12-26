@@ -14,8 +14,8 @@ try {
   mock.method(globalThis, 'fetch', async (url) => { attemptedUrls.push(String(url)); throw new Error('Ranking fixture: network disabled') })
   for (const locale of ['zh-CN', 'en-US', 'zh-TW']) {
     const prefix = locale === 'zh-CN' ? '' : `${locale}/`
-    // Copy real bundled index documents into isolated cache paths; no seasonal API or real user data.
-    const payload = JSON.parse(await readFile(new URL(`../../resources/client-data/versions/${prefix}16.15.2/champions.json`, import.meta.url), 'utf8'))
+    // Use a fixed index so seasonal bundle updates do not change the assertions.
+    const payload = JSON.parse(await readFile(new URL(`../fixtures/champions-16.15.2/${locale}.json`, import.meta.url), 'utf8'))
     assert.equal(payload.data.length, 173)
     assert.ok(payload.data.every((champion) => champion.stats.games === null), 'The real source indexes have missing games, not zero')
     // Append explicit synthetic boundary rows without changing the 173 real bundled entries.

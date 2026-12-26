@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type LCUService from '../../src/main/services/lcu/lcu-service.ts'
 import type { MatchDetailContext } from '../../src/main/services/match-history/match-detail-snapshots.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -23,7 +24,8 @@ vi.mock('../../src/main/data-loader.ts', () => ({
 vi.mock('../../src/main/modules/app-store.ts', () => ({ default: { get: () => undefined, set: vi.fn() } }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({ getLCUServiceInstance: () => ({}) }))
 vi.mock('../../src/main/services/match-history/local-match-history-service.ts', () => ({ getLocalMatchHistoryService: vi.fn() }))
-vi.mock('../../src/main/services/match-history/hextech-aram-query-service.ts', () => ({
+vi.mock('../../src/main/services/match-history/hextech-aram-query-service.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/main/services/match-history/hextech-aram-query-service.ts')>(),
   getHextechAramQueryService: () => ({
     getCurrentContext: async () => ({ ...mocks.context }), queryCurrentWithContext: mocks.query, yearInReview: mocks.review,
   }),
@@ -59,6 +61,13 @@ beforeEach(async () => {
 })
 
 describe('match detail trusted IPC and ownership', () => {
+  it('returns a language-independent login code when the current player is unavailable', async () => {
+    const { HextechAramQueryService } = await import('../../src/main/services/match-history/hextech-aram-query-service.ts')
+    const service = new HextechAramQueryService({ getCurrentSummoner: async () => null } as unknown as LCUService)
+    mocks.query.mockImplementationOnce(() => service.queryCurrentWithContext())
+    expect(await invoke('match-history-query-current')).toEqual({ success: false, errorCode: 'login-required' })
+  })
+
   it('only previews the active year to its own frame and cancels the outstanding timeline reads on close', async () => {
     const sender = event()
     const send = vi.fn()

@@ -42,6 +42,23 @@ function phase(phase: GamePhaseChangedPayload['phase'], prevPhase: GamePhaseChan
 }
 
 describe('match history filters', () => {
+  it.each([
+    ['zh-CN', '请先登录英雄联盟客户端'],
+    ['en-US', 'Sign in to the League of Legends client to view your match history.'],
+    ['zh-TW', '請先登入英雄聯盟客戶端'],
+    ['ko-KR', '먼저 리그 오브 레전드 클라이언트에 로그인하세요.'],
+    ['zh-MY', '请先登录英雄联盟客户端'],
+  ])('shows the login hint in %s on load and after a manual refresh', async (locale, hint) => {
+    queryCurrent.mockResolvedValue({ success: false, errorCode: 'login-required', error: 'raw diagnostic' })
+    render(locale)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(hint)
+    await wrapper.get('.match-history-refresh').trigger('click')
+    await flushPromises()
+    expect(queryCurrent).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[role="alert"]').text()).toBe(hint)
+  })
+
   it('opens a separate detail with only the page capability and game ID and deduplicates pending clicks', async () => {
     let finish!: (value: unknown) => void
     openDetail.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))

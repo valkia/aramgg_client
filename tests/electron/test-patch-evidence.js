@@ -17,7 +17,7 @@ try {
   for (const locale of ['zh-CN', 'en-US', 'zh-TW']) {
     const prefix = locale === 'zh-CN' ? '' : `${locale}/`
     const version = path.join(dataRoot, 'versions', prefix, '16.15.2')
-    const index = JSON.parse(await readFile(new URL(`../../resources/client-data/versions/${prefix}16.15.2/champions.json`, import.meta.url), 'utf8'))
+    const index = JSON.parse(await readFile(new URL(`../fixtures/champions-16.15.2/${locale}.json`, import.meta.url), 'utf8'))
     await json(path.join(dataRoot, locale === 'zh-CN' ? 'current.json' : `current.${locale}.json`), { locale, dataVersion: '16.15.2' })
     await json(path.join(version, 'manifest.json'), { locale, dataVersion: '16.15.2', files: [{ path: 'champions.json' }, { path: 'champions/103.json' }] })
     await json(path.join(version, 'champions.json'), index)

@@ -8,12 +8,13 @@
 
 import fs from 'fs-extra'
 import path from 'path'
-import os from 'os'
 import { analyzeScreenshot, shutdownImageAnalyzer } from '../../src/main/image-analyzer.ts'
 import logger from '../../src/main/modules/logger.ts'
+import { getAppDataDir } from '../../src/main/modules/app-paths.ts'
+import { isAugmentSlotCount } from '../../src/shared/augment-slots.ts'
 
 // 截图目录
-const SCREENSHOT_DIR = path.join(os.homedir(), '.aramgg_client', 'screenshots')
+const SCREENSHOT_DIR = path.join(getAppDataDir(), 'screenshots')
 
 // 颜色输出工具
 const colors = {
@@ -57,9 +58,14 @@ async function getAllScreenshots() {
     }
 }
 
-/**
- * 格式化检测结果
- */
+function hasAllCards({ slotCount, cardCount, isAugmentPhase }) {
+    return isAugmentSlotCount(slotCount) && cardCount === slotCount && isAugmentPhase
+}
+
+function isHighConfidence(result) {
+    return result.success && hasAllCards(result.analysis) && result.analysis.confidence > 0.9
+}
+
 function formatResult(result) {
     if (!result.success) {
         return {
@@ -73,10 +79,10 @@ function formatResult(result) {
     let status
     let statusColor
 
-    if (cardCount === 3 && isAugmentPhase && confidence > 0.9) {
+    if (isHighConfidence(result)) {
         status = '✅ 高置信度检测'
         statusColor = 'green'
-    } else if (cardCount === 3 && isAugmentPhase) {
+    } else if (hasAllCards(result.analysis)) {
         status = '⚠️  检测但置信度低'
         statusColor = 'yellow'
     } else if (cardCount > 0) {
@@ -111,8 +117,7 @@ async function testScreenshot(screenshot, index, total) {
     logger.info(`耗时: ${colorize(`${duration}ms`, 'blue')}`)
 
     // 如果是成功的高置信度检测，显示更多信息
-    if (result.success && result.analysis.cardCount === 3 &&
-        result.analysis.isAugmentPhase && result.analysis.confidence > 0.9) {
+    if (isHighConfidence(result)) {
         logger.info(colorize('🎯 推荐的海克斯:', 'green'))
         result.analysis.augments.forEach((aug, i) => {
             logger.info(`  ${i + 1}. ${aug.name} (${aug.rarity})`)
@@ -136,18 +141,12 @@ function generateReport(testResults) {
     logger.info('='.repeat(80))
 
     const total = testResults.length
-    const successful = testResults.filter(r =>
-        r.result.success &&
-        r.result.analysis.cardCount === 3 &&
-        r.result.analysis.isAugmentPhase &&
-        r.result.analysis.confidence > 0.9
-    ).length
-
-    const partialDetection = testResults.filter(r =>
-        r.result.success &&
-        r.result.analysis.cardCount > 0 &&
-        (r.result.analysis.cardCount < 3 || !r.result.analysis.isAugmentPhase || r.result.analysis.confidence <= 0.9)
-    ).length
+    const complete = testResults.filter(r => isHighConfidence(r.result))
+    const partial = testResults.filter(r =>
+        r.result.success && r.result.analysis.cardCount > 0 && !isHighConfidence(r.result)
+    )
+    const successful = complete.length
+    const partialDetection = partial.length
 
     const noDetection = testResults.filter(r =>
         r.result.success &&
@@ -168,13 +167,7 @@ function generateReport(testResults) {
     // 显示高置信度检测的截图列表
     if (successful > 0) {
         logger.info(colorize('\n✅ 高置信度检测的截图:', 'green'))
-        testResults
-            .filter(r =>
-                r.result.success &&
-                r.result.analysis.cardCount === 3 &&
-                r.result.analysis.isAugmentPhase &&
-                r.result.analysis.confidence > 0.9
-            )
+        complete
             .forEach((r, i) => {
                 const colors = r.result.analysis.cardColors.join(', ')
                 logger.info(`  ${i + 1}. ${r.filename} - [${colors}] - ${(r.result.analysis.confidence * 100).toFixed(1)}%`)
@@ -184,12 +177,7 @@ function generateReport(testResults) {
     // 显示部分检测的截图列表
     if (partialDetection > 0) {
         logger.info(colorize('\n⚠️  部分检测的截图（可能的误检）:', 'yellow'))
-        testResults
-            .filter(r =>
-                r.result.success &&
-                r.result.analysis.cardCount > 0 &&
-                (r.result.analysis.cardCount < 3 || !r.result.analysis.isAugmentPhase || r.result.analysis.confidence <= 0.9)
-            )
+        partial
             .forEach((r, i) => {
                 const { cardCount, isAugmentPhase, confidence } = r.result.analysis
                 logger.info(`  ${i + 1}. ${r.filename} - 卡片:${cardCount}, 验证:${isAugmentPhase?'通过':'失败'}, 置信度:${(confidence*100).toFixed(1)}%`)

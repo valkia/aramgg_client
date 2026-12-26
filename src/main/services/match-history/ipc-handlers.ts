@@ -8,7 +8,7 @@ import type {
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import logger from '../../modules/logger.ts'
 import { trustedIpcMain as ipcMain } from '../../security/trusted-ipc.ts'
-import { getHextechAramQueryService } from './hextech-aram-query-service.ts'
+import { getHextechAramQueryService, MatchHistoryLoginRequiredError } from './hextech-aram-query-service.ts'
 import { getLocalMatchHistoryService } from './local-match-history-service.ts'
 import { getDataLocale } from '../../data-loader.ts'
 import { closeMatchDetailWindows, getMainWindow, getOwnedMatchDetailSnapshot, openMatchDetailWindow } from '../../modules/window-manager.ts'
@@ -106,6 +106,9 @@ export function registerMatchHistoryIpcHandlers(): void {
         error: getErrorMessage(error),
         sensitiveValuesLogged: false,
       })
+      if (error instanceof MatchHistoryLoginRequiredError) {
+        return { success: false, errorCode: 'login-required' } satisfies HextechAramMatchHistoryQueryResult
+      }
       return {
         success: false,
         error: getErrorMessage(error),

@@ -7,3 +7,4 @@ process.parentPort.on('message', ({ data }) => {
     const pixels = captureWindowsFrame(api, width, height)
     process.parentPort.postMessage({ pixels, readMs: Math.round(performance.now() - start) })
 })
+process.parentPort.postMessage({ ready: true })

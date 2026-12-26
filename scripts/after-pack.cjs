@@ -3,6 +3,19 @@ const { createHash } = require('node:crypto')
 const path = require('node:path')
 
 const KEEP_LOCALES = new Set(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak', 'ko.pak'])
+
+function verifyWindowsArchive(resources) {
+  const { listPackage } = require('@electron/asar')
+  const allowed = new Set(['dist', 'dist-electron', 'node_modules', 'package.json'])
+  // An exclusion-only win.files resets electron-builder's matcher to the entire project.
+  for (const entry of listPackage(path.join(resources, 'app.asar'))) {
+    const parts = entry.split(/[\\/]/).filter(Boolean)
+    if (!allowed.has(parts[0]) || parts.some(part => /^\.env(?:\.|$)/i.test(part))) {
+      throw new Error(`Unexpected Windows app.asar entry: ${entry}`)
+    }
+  }
+}
+
 async function pruneLocales(appOutDir) {
   const localesDir = path.join(appOutDir, 'locales')
 
@@ -31,6 +44,7 @@ async function pruneLocales(appOutDir) {
 
 module.exports = async function afterPack(context) {
   const resources = context.packager.getResourcesDir(context.appOutDir)
+  if (context.electronPlatformName === 'win32') verifyWindowsArchive(resources)
   const koreanModel = path.join(resources, 'paddleocr', 'rec-ko')
   for (const [file, sha256] of Object.entries({
     'inference.onnx': '92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08',

@@ -70,6 +70,19 @@ describe('post-game share preferences', () => {
     await flushPromises()
     expect(wrapper.get('[data-open]').text()).toBe('true')
 
+    let finish!: (value: unknown) => void
+    getLatest.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = wrapper.vm.requestPostGameSharePoster()
+    listeners.get('end-of-game')?.()
+    listeners.get('post-game-share-ready')?.(poster)
+    listeners.get('game-phase-changed')?.({ phase: 'InProgress' })
+    finish({ success: true, data: poster })
+    await pending
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(getLatest).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.shouldShowPostGameFloatingShare).toBe(false)
+    expect(wrapper.get('[data-open]').text()).toBe('false')
+
     wrapper.unmount()
   })
 

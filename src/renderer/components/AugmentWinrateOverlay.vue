@@ -222,7 +222,7 @@
                       </span>
                     </div>
                   </div>
-                  <div class="augment-rate">
+                  <div v-if="championId || augment.winRate != null" class="augment-rate">
                     <small>{{ t('augment.winRate') }}</small>
                     <strong>{{ augment.winratePending ? '--' : formatAugmentWinRate(augment.winRate) }}</strong>
                   </div>
@@ -620,8 +620,9 @@ let championDataCache = null
 let lastOverlayPayload = null
 const activeDataLocale = ref('zh-CN')
 
-const contentVisible = computed(() => champSelectMode.value || !!championId.value || !!championStats.value)
 const isSidePanel = computed(() => props.variant === 'side-panel')
+const contentVisible = computed(() => champSelectMode.value || !!championId.value || !!championStats.value ||
+  (isSidePanel.value && displayAugments.value.length > 0))
 const itemSetButtonLabel = computed(() => {
   if (itemSetApplying.value) {
     return t('itemSets.configuring')

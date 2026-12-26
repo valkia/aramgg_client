@@ -9,7 +9,7 @@
  */
 
 import { CAPTURE_THUMBNAIL_SIZE, captureScreenshot } from './screenshot.ts'
-import { captureWindowsGame, stopWindowsGameCapture } from './modules/windows-game-capture.ts'
+import { captureWindowsGame, stopWindowsGameCapture, warmupWindowsGameCapture } from './modules/windows-game-capture.ts'
 import {
     FULL_OCR_BACKOFF_MS,
     GATE_CAPTURE_THUMBNAIL_SIZE,
@@ -282,6 +282,7 @@ class AutoScreenshotService {
         if (this.isRunning) {
             if (owner === 'manual') {
                 this.controlOwner = 'manual'
+                stopWindowsGameCapture()
             }
             logger.info('Auto screenshot already running')
             return false
@@ -297,8 +298,8 @@ class AutoScreenshotService {
         this.tencentCaptureRequested = false
         this.tencentCaptureUntil = 0
         this.tencentCandidateTiming = null
-        if (this.enableAnalysis && this.gameflowPhase === 'InProgress') this.tencentSource.start()
         this.controlOwner = owner
+        this._syncGameSources()
         this._resetNativeTiming()
         this.allowLayoutRetry = false
         this.lastGateConfirmed = false
@@ -398,19 +399,25 @@ class AutoScreenshotService {
         return true
     }
 
+    _syncGameSources() {
+        const active = this.isRunning && this.enableAnalysis && this.gameflowPhase === 'InProgress'
+        if (active) this.tencentSource.start()
+        else {
+            this.tencentSource.stop()
+            this._resetNativeTiming()
+            this.tencentCaptureRequested = false
+            this.tencentCaptureUntil = 0
+        }
+        if (active && this.controlOwner === 'gameflow' && this.preferScreenCapture) warmupWindowsGameCapture()
+        else stopWindowsGameCapture()
+    }
+
     /**
      * 同步 LCU gameflow 阶段。实际对局的 InProgress 允许 OCR；None 保留游戏窗口兜底。
      */
     setGameflowPhase(phase) {
         this.gameflowPhase = phase || null
-        if (this.isRunning && this.enableAnalysis && phase === 'InProgress') this.tencentSource.start()
-        else {
-            this.tencentSource.stop()
-            stopWindowsGameCapture()
-            this._resetNativeTiming()
-            this.tencentCaptureRequested = false
-            this.tencentCaptureUntil = 0
-        }
+        this._syncGameSources()
 
         if (phase && phase !== 'InProgress' && phase !== 'None') {
             this.pendingAnalysisBuffer = null
@@ -706,10 +713,15 @@ class AutoScreenshotService {
                 ? this._getCurrentGateThumbnailSize()
                 : this._getCurrentThumbnailSize()
             const automatic = this.controlOwner === 'gameflow' && this.gameflowPhase === 'InProgress' && this.enableAnalysis
+            const revision = this.tencentSelectionRevision
+            const stale = () => !this.isRunning || runId !== this.runId || (automatic && (
+                !this.enableAnalysis || this.gameflowPhase !== 'InProgress' || revision !== this.tencentSelectionRevision
+            ))
             const native = automatic && this.preferScreenCapture
                 ? await captureWindowsGame(thumbnailSize.width, thumbnailSize.height)
                 : null
-            if (!this.isRunning || runId !== this.runId) return { success: false, error: 'capture-stopped' }
+            // A reroll queued a fresh small gate. Don't block it with a full desktop fallback.
+            if (stale()) return { success: false, error: 'capture-stopped' }
             const result = native ? {
                 success: true, buffer: native, backend: 'win32-gdi', sourceMs: native.readMs, encodeMs: 0,
             } : await captureScreenshot({
@@ -718,7 +730,7 @@ class AutoScreenshotService {
                 thumbnailSize,
             })
 
-            if (!this.isRunning || runId !== this.runId) {
+            if (stale()) {
                 return {
                     success: false,
                     error: 'capture-stopped',
@@ -825,8 +837,9 @@ class AutoScreenshotService {
      */
     async _analyzeGateScreenshot(imageBuffer, runId = this.runId, timing = null) {
         try {
+            const revision = this.tencentSelectionRevision
             const gateResult = await analyzeScreenshotGate(imageBuffer)
-            if (!this._isCurrentAnalysisRun(runId)) {
+            if (!this._isCurrentAnalysisRun(runId) || revision !== this.tencentSelectionRevision) {
                 logger.debug('Discarded stale augment selection gate result', {
                     runId,
                     currentRunId: this.runId,
@@ -2008,14 +2021,6 @@ class AutoScreenshotService {
         }
         if (config.enableAnalysis !== undefined) {
             this.enableAnalysis = config.enableAnalysis
-            if (this.isRunning && this.enableAnalysis && this.gameflowPhase === 'InProgress') this.tencentSource.start()
-            else {
-                this.tencentSource.stop()
-                stopWindowsGameCapture()
-                this._resetNativeTiming()
-                this.tencentCaptureRequested = false
-                this.tencentCaptureUntil = 0
-            }
         }
         if (config.captureTimeoutMs !== undefined && config.captureTimeoutMs > 0) {
             this.captureTimeoutMs = config.captureTimeoutMs
@@ -2023,6 +2028,7 @@ class AutoScreenshotService {
         if (config.preferScreenCapture !== undefined) {
             this.preferScreenCapture = config.preferScreenCapture !== false
         }
+        if (config.enableAnalysis !== undefined || config.preferScreenCapture !== undefined) this._syncGameSources()
     }
 
     /**

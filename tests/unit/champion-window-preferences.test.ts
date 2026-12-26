@@ -41,8 +41,7 @@ vi.mock('electron', async () => {
     isDestroyed() { return this.destroyed }
     setClosable(value: boolean) { this.options.closable = value }
     close() {
-      // macOS refuses to close a closable:false window.
-      if (process.platform === 'darwin' && this.options.closable === false) return
+      if ((process.platform === 'darwin' || process.platform === 'win32') && this.options.closable === false) return
       this.destroyed = true
       this.emit('closed')
     }

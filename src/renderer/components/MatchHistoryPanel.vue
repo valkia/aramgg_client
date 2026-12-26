@@ -333,9 +333,9 @@ async function queryPage(startIndex: number): Promise<void> {
     })
     if (sequence !== querySequence || !active) return
     if (!result.success || !result.data) {
-      status.value = result.errorCode === 'snapshot-invalid'
-        ? t('matchDetail.expired')
-        : t('matchHistory.queryFailed', { error: result.error || '' })
+      if (result.errorCode === 'login-required') status.value = t('matchHistory.loginRequired')
+      else if (result.errorCode === 'snapshot-invalid') status.value = t('matchDetail.expired')
+      else status.value = t('matchHistory.queryFailed', { error: result.error || '' })
       return
     }
     page.value = result.data

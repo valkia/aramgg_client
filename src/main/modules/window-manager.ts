@@ -1047,8 +1047,8 @@ export function notifyAllWindows(channel: string, data: unknown): void {
 
 export const allowMainWindowClose = () => {
     mainWindowCloseAllowed = true
-    // macOS otherwise refuses to close the non-closable hidden detail window.
-    if (process.platform === 'darwin' && popupWindow && !popupWindow.isDestroyed()) {
+    // Allow the hidden detail window to close during confirmed shutdown.
+    if ((process.platform === 'darwin' || process.platform === 'win32') && popupWindow && !popupWindow.isDestroyed()) {
         popupWindow.setClosable(true)
     }
 }

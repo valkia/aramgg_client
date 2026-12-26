@@ -129,6 +129,30 @@ describe('champion detail tabs', () => {
     expect(view.findComponent(PatchTrendsPanel).exists()).toBe(false)
   })
 
+  it('shows detected side-panel cards without a champion and restores champion data when available', async () => {
+    const { view } = await render('en-US', 'side-panel')
+    await view.findAll('.tab-btn')[1].trigger('click')
+    const augments = [
+      { id: 10, name: 'Left', detectedSlot: 0 },
+      { id: null, missing: true, detectedSlot: 1 },
+      { id: 12, name: 'Right', detectedSlot: 2 },
+    ]
+    const detected = handlers.get('augment-detected')!
+    detected({ dataSource: 'auto-analysis', championId: null, augments })
+    await flushPromises()
+    expect(view.get('.tab-btn.active').text()).toBe('Augments')
+    expect(view.findAll('.augment-name').map(row => row.text())).toEqual(['Left', 'Right'])
+    expect(view.find('.no-data').exists()).toBe(false)
+    expect(view.find('.augment-rate').exists()).toBe(false)
+    expect(loadChampionData).toHaveBeenCalledTimes(1)
+
+    detected({ dataSource: 'auto-analysis', championId: 63, augments })
+    await flushPromises()
+    expect(view.get('.augment-name').text()).toBe('en-US augment')
+    expect(view.get('.augment-rate').text()).toContain('55.0%')
+    expect(loadChampionData).toHaveBeenCalledTimes(2)
+  })
+
   it('enables manual in-game analysis when a key is saved while the panel is open', async () => {
     vi.stubGlobal('electronAPI', { liveAdvisor })
     const noKey: LiveAdvisorKeyStatus = {

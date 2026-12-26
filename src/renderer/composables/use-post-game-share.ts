@@ -44,6 +44,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
   const postGameShareAutoShowEnabled = ref(true)
   let postGameShareTimer: ReturnType<typeof setTimeout> | null = null
   let postGameSharePreferencePromise: Promise<void> | null = null
+  let gameSequence = 0
   const subscriptions: Unsubscribe[] = []
 
   const shouldShowPostGameFloatingShare = computed(() => hasPostGameStats(postGamePoster.value))
@@ -111,14 +112,17 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
   }
 
   const handleAutomaticPostGamePoster = (poster: unknown) => {
+    const game = gameSequence
     void loadPostGameShareAutoShowPreference().then(() => {
+      if (game !== gameSequence) return
       applyPostGamePoster(poster, postGameShareAutoShowEnabled.value)
     })
   }
 
   const scheduleAutomaticPostGamePosterRequest = () => {
+    const game = gameSequence
     void loadPostGameShareAutoShowPreference().then(() => {
-      if (!postGameShareAutoShowEnabled.value) return
+      if (game !== gameSequence || !postGameShareAutoShowEnabled.value) return
       schedulePostGameSharePosterRequest()
     })
   }
@@ -144,11 +148,13 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
   }: PosterRequestOptions = {}) => {
     if (postGameShareLoading.value) return
 
+    const game = gameSequence
     postGameShareLoading.value = true
     try {
       const result = refresh
         ? await electronAPI.postGameShare.refresh()
         : await electronAPI.postGameShare.getLatest()
+      if (game !== gameSequence) return
       const shouldOpenOnReady = openOnReady && (
         !respectAutoShowPreference || postGameShareAutoShowEnabled.value
       )
@@ -169,6 +175,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
         }
       }
     } catch (error) {
+      if (game !== gameSequence) return
       console.warn('Failed to request post-game share poster:', error)
       if (!silent) {
         statusSink.value = {
@@ -177,7 +184,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
         }
       }
     } finally {
-      postGameShareLoading.value = false
+      if (game === gameSequence) postGameShareLoading.value = false
     }
   }
 
@@ -190,9 +197,11 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
     if (postGameShareLoading.value) return
 
     trackShareEvent('post_game_share_button_click', { button: 'mock_generate' })
+    const game = gameSequence
     postGameShareLoading.value = true
     try {
       const result = await electronAPI.postGameShare.createMock()
+      if (game !== gameSequence) return
       const poster = asPoster(result.data)
       if (applyPostGamePoster(poster, true)) {
         trackAnalyticsEvent('post_game_share_mock_success', getAnalyticsParams(poster, {
@@ -202,6 +211,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
       }
       throw new Error(result.error || t('postGame.mockFailed'))
     } catch (error) {
+      if (game !== gameSequence) return
       console.warn('Failed to create mock post-game share poster:', error)
       trackShareEvent('post_game_share_mock_failure', {
         error_message: getErrorMessage(error),
@@ -211,7 +221,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
         message: t('postGame.mockFailedWithReason', { error: getErrorMessage(error) }),
       }
     } finally {
-      postGameShareLoading.value = false
+      if (game === gameSequence) postGameShareLoading.value = false
     }
   }
 
@@ -228,8 +238,20 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
     }, 1200)
   }
 
+  const clearPreviousPoster = () => {
+    gameSequence++
+    if (postGameShareTimer) clearTimeout(postGameShareTimer)
+    postGameShareTimer = null
+    postGameShareLoading.value = false
+    postGamePoster.value = null
+    closePostGameShare()
+  }
+
   onMounted(() => {
     subscriptions.push(
+      electronAPI.events.on('game-phase-changed', ({ phase }) => {
+        if (phase === 'ChampSelect' || phase === 'GameStart' || phase === 'InProgress') clearPreviousPoster()
+      }),
       electronAPI.events.on('post-game-share-ready', handleAutomaticPostGamePoster),
       electronAPI.events.on('game-ended', scheduleAutomaticPostGamePosterRequest),
       electronAPI.events.on('end-of-game', scheduleAutomaticPostGamePosterRequest),
@@ -239,10 +261,7 @@ export function usePostGameShare(statusSink: Ref<StatusMessage | null>) {
   })
 
   onBeforeUnmount(() => {
-    if (postGameShareTimer) {
-      clearTimeout(postGameShareTimer)
-      postGameShareTimer = null
-    }
+    clearPreviousPoster()
     subscriptions.splice(0).forEach((unsubscribe) => unsubscribe())
   })
 

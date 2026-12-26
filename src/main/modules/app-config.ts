@@ -1304,6 +1304,7 @@ async function initGameFlowMonitor() {
                         break
                     case 'ENTER_IN_PROGRESS':
                         logger.info('游戏进行中 - 启动自动截图来检测海克斯选择')
+                        resetPostGameShareSnapshot('LCU phase InProgress')
                         notifyAllWindows('game-in-progress', {})
                         resetChampSelectItemSetState('LCU phase InProgress')
                         // 首次进入和后续心跳共用下方恢复逻辑，避免重复启动。

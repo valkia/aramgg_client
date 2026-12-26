@@ -25,6 +25,10 @@ export const DEFAULT_HEXTECH_ARAM_QUERY_COUNT = 10
 export const MAX_HEXTECH_ARAM_QUERY_COUNT = 20
 export const MAX_HEXTECH_ARAM_QUERY_START_INDEX = 1_000
 
+export class MatchHistoryLoginRequiredError extends Error {
+  constructor() { super('League client login required') }
+}
+
 type AnyRecord = Record<string, unknown>
 
 type AssetLabel = {
@@ -308,7 +312,7 @@ export class HextechAramQueryService {
   private async resolveCurrentPlayer(locale: SupportedDataLocale) {
     const currentSummoner = await this.lcuService.getCurrentSummoner()
     if (!isRecord(currentSummoner) || !isValidPuuid(currentSummoner.puuid)) {
-      throw new Error(locale === 'ko-KR' ? '먼저 리그 오브 레전드 클라이언트에 로그인하세요.' : '请先登录英雄联盟客户端')
+      throw new MatchHistoryLoginRequiredError()
     }
     const currentPuuid = currentSummoner.puuid
     let platformId = normalizePlatformId(currentSummoner.platformId ?? currentSummoner.currentPlatformId)

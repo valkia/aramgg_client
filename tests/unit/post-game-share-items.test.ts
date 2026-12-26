@@ -23,7 +23,7 @@ const icon = 'https://cdn.dtodo.cn/hextech/item-icons/'
 
 function client(live: unknown, end?: unknown, alternate?: unknown) {
   return {
-    getLiveClientAllGameData: async () => live ? { data: live } : null,
+    getLiveClientAllGameData: async () => live ? { status: 200, data: live } : null,
     getCurrentSummoner: async () => ({ riotId: player.riotId }),
     getReadOnlyJsonEndpoint: async (path: string) => {
       if (path === '/lol-gameflow/v1/session') return null
@@ -94,6 +94,21 @@ describe('post-game equipment', () => {
     const other = { localPlayer: { ...player, stats: { ...player.stats, kills: 1, ITEM_3: 3006, ITEM0: 3031, ITEM6: 3340 } } }
     const { data } = await preparePostGameSharePosterData(client(liveGame, { localPlayer: player }, other), 'end')
     expect(data.items.map(item => item.id)).toEqual([3031, 3006])
+    expect(data.stats.kills).toBe(8)
+  })
+
+  it('accepts equipment without scores from the same player on the secondary endpoint', async () => {
+    const equipment = { localPlayer: { championId: 222, riotId: player.riotId, items: [3031] } }
+    const { data } = await preparePostGameSharePosterData(client(liveGame, { localPlayer: player }, equipment), 'end')
+    expect(data.items.map(item => item.id)).toEqual([3031])
+    expect(data.stats.kills).toBe(8)
+  })
+
+  it('rejects same-name, different-tag equipment on both scoreboards', async () => {
+    const wrong = { ...player, riotId: 'Local#OTHER', items: [3072], stats: { kills: 99 } }
+    const end = { localPlayer: wrong, teams: [{ players: [player] }] }
+    const { data } = await preparePostGameSharePosterData(client(liveGame, end, { localPlayer: wrong }), 'end')
+    expect(data.items.map(item => item.id)).toEqual([3006, 1036, 1036])
     expect(data.stats.kills).toBe(8)
   })
 

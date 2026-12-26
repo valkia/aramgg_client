@@ -227,6 +227,7 @@ export interface HextechAramMatchHistoryQuery extends LooseRecord {
 
 export interface HextechAramMatchHistoryQueryResult extends OperationResult {
   data?: HextechAramMatchHistoryPage
+  errorCode?: 'login-required' | 'snapshot-invalid'
 }
 
 export interface ReviewChampion {

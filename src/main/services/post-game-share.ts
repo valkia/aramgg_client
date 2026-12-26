@@ -1,6 +1,5 @@
 import { net } from 'electron'
 import logger from '../modules/logger.ts'
-import store from '../modules/app-store.ts'
 import type LCUService from './lcu/lcu-service.ts'
 import { getLocalizedAssetText } from './match-history/asset-labels.ts'
 import {
@@ -76,6 +75,7 @@ type SnapshotChampion = {
 type SnapshotAugment = Omit<PostGameShareAugment, 'imageDataUrl'>
 
 type PostGameShareSnapshot = {
+  gameId: number | null
   result: PostGameSharePosterData['result']
   gameMode: string
   queueName: string
@@ -129,24 +129,22 @@ const summonerNameKeys = new Set([
   'gamename',
   'name',
 ])
-const identityKeys = new Set([
-  'summonername',
-  'riotid',
-  'riotidgamename',
-  'displayname',
-  'gamename',
-  'internalname',
-  'name',
-  'puuid',
-])
 const resultKeys = new Set(['win', 'won', 'victory', 'gamewon', 'iswinner', 'result', 'gameresult'])
 const localPlayerKeys = new Set(['islocalplayer', 'localplayer', 'islocal', 'iscurrentplayer'])
 const durationKeys = new Set(['gamelength', 'gamelengthseconds', 'gameduration', 'duration'])
 
-let liveSnapshotAt = 0
-let currentSnapshot: PostGameShareSnapshot = createEmptySnapshot('init')
-let latestPosterData: PostGameSharePosterData | null = null
-let preparePosterPromise: Promise<{ success: boolean; data: PostGameSharePosterData; error?: string }> | null = null
+type PosterResult = { success: boolean; data: PostGameSharePosterData; error?: string }
+
+function createMatch(reason: string) {
+  return {
+    snapshot: createEmptySnapshot(reason),
+    liveSnapshotAt: 0,
+    latest: null as PostGameSharePosterData | null,
+    pending: null as Promise<PosterResult> | null,
+  }
+}
+
+let currentMatch = createMatch('init')
 let championLookupPromise: Promise<Map<string, number>> | null = null
 let mockAugmentCountCursor = 0
 
@@ -176,6 +174,7 @@ function createEmptyChampion(): SnapshotChampion {
 
 function createEmptySnapshot(reason: string): PostGameShareSnapshot {
   return {
+    gameId: null,
     result: 'unknown',
     gameMode: 'ARAM',
     queueName: 'ARAM',
@@ -468,55 +467,37 @@ function readItemSlots(player: AnyRecord): number[] | undefined {
   return slots.length ? slots.filter(Boolean) : undefined
 }
 
-function collectIdentityCandidates(value: unknown, results = new Set<string>(), depth = 0, seen = new WeakSet<object>()): string[] {
-  if (depth > MAX_RECURSION_DEPTH || value == null || (!isRecord(value) && !Array.isArray(value))) {
-    return [...results]
+function collectIdentityCandidates(value: unknown): string[] {
+  if (!isRecord(value)) return []
+  const ids = new Set<string>()
+  const add = (kind: string, raw: unknown) => {
+    const normalized = normalizeIdentityText(raw)
+    if (normalized && normalized !== '0') ids.add(kind + ':' + normalized)
   }
-
-  if (seen.has(value)) {
-    return [...results]
+  add('puuid', value.puuid)
+  add('summoner', value.summonerId)
+  const name = value.riotIdGameName || value.gameName || value.summonerName
+  const tag = value.riotIdTagLine || value.tagLine
+  if (name && tag) add('riot', name + '#' + tag)
+  for (const field of [value.riotId, name, value.summonerName, value.displayName, value.internalName]) {
+    if (typeof field !== 'string') continue
+    if (field.includes('#')) add('riot', field)
+    add('name', field.split('#')[0])
   }
-  seen.add(value)
-
-  if (Array.isArray(value)) {
-    value.slice(0, 20).forEach((item) => collectIdentityCandidates(item, results, depth + 1, seen))
-    return [...results]
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    if (identityKeys.has(normalizeKey(key))) {
-      const normalized = normalizeIdentityText(child)
-      if (normalized) {
-        results.add(normalized)
-      }
-    }
-  }
-
-  return [...results]
+  return [...ids]
 }
 
-function getNestedValue(source: unknown, path: string[]): unknown {
-  return path.reduce<unknown>((current, key) => isRecord(current) ? current[key] : undefined, source)
+// Bare names can collide. A conflicting stable identifier must override a matching name.
+function matchIdentity(candidate: string[], known: string[]): number {
+  for (const prefix of ['puuid:', 'summoner:', 'riot:']) {
+    const id = candidate.find(item => item.startsWith(prefix))
+    if (id && known.some(item => item.startsWith(prefix))) return known.includes(id) ? 2 : -1
+  }
+  return candidate.some(id => known.includes(id)) ? 1 : 0
 }
 
-function getLikelyChampionIdFromGameflowSession(session: unknown): number | null {
-  const directPaths = [
-    ['gameData', 'playerChampionSelection', 'championId'],
-    ['gameData', 'playerChampionSelection', 'selectedChampionId'],
-    ['gameData', 'selectedChampionId'],
-    ['gameData', 'championId'],
-    ['playerChampionSelection', 'championId'],
-    ['playerChampionSelection', 'selectedChampionId'],
-  ]
-
-  for (const path of directPaths) {
-    const championId = toPositiveInteger(getNestedValue(session, path))
-    if (championId) {
-      return championId
-    }
-  }
-
-  return extractChampionId(session)
+function getGameId(value: unknown): number | null {
+  return isRecord(value) ? toPositiveInteger(value.gameId ?? value.gameData?.gameId) : null
 }
 
 async function getChampionLookup(): Promise<Map<string, number>> {
@@ -565,103 +546,40 @@ async function resolveChampionIdFromName(championName: string): Promise<number |
 }
 
 function looksLikePlayerRecord(record: AnyRecord): boolean {
-  if (Array.isArray(record.allPlayers) || Array.isArray(record.teams) ||
-      Array.isArray(record.participants) || Array.isArray(record.players)) {
-    return false
-  }
-
-  const stats = extractStats(record)
-  if (!hasAnyStats(stats)) {
-    return false
-  }
-
-  return Boolean(
-    extractChampionId(record) ||
-    extractChampionName(record) ||
-    extractSummonerName(record) ||
-    collectIdentityCandidates(record).length
-  )
+  // Do not count stats from the first member of a team or from an event log.
+  if (isRecord(record.localPlayer) ||
+      ['allPlayers', 'teams', 'participants', 'players'].some(key => Array.isArray(record[key]))) return false
+  return hasAnyStats(extractStats(record)) || readItemSlots(record) !== undefined
 }
 
-function collectPlayerCandidates(value: unknown, results: AnyRecord[] = [], depth = 0, seen = new WeakSet<object>()): AnyRecord[] {
-  if (depth > MAX_RECURSION_DEPTH || value == null || (!isRecord(value) && !Array.isArray(value))) {
-    return results
+function selectPlayerRecord(payload: AnyRecord, identities: string[]): AnyRecord | null {
+  const local = isRecord(payload.localPlayer) ? payload.localPlayer : null
+  const candidates = [
+    local, payload,
+    ...(Array.isArray(payload.allPlayers) ? payload.allPlayers : []),
+    ...(Array.isArray(payload.participants) ? payload.participants : []),
+    ...(Array.isArray(payload.players) ? payload.players : []),
+    ...(Array.isArray(payload.teams) ? payload.teams.flatMap((team: AnyRecord) =>
+      team?.players ?? team?.participants ?? []) : []),
+  ]
+  let best: AnyRecord | null = null
+  let bestScore = 0
+  for (const player of candidates) {
+    if (!isRecord(player)) continue
+    const identity = matchIdentity(collectIdentityCandidates(player), identities)
+    const markedLocal = Object.entries(player).find(([key, value]) =>
+      localPlayerKeys.has(normalizeKey(key)) && typeof value === 'boolean')?.[1]
+    if (identity < 0 || markedLocal === false) continue
+    const score = identity + (player === local ? 6 : markedLocal ? 3 : 0)
+    if (!score || !looksLikePlayerRecord(player)) continue
+    if (score > bestScore) {
+      best = player
+      bestScore = score
+    } else if (score === bestScore) {
+      best = null
+    }
   }
-
-  if (seen.has(value)) {
-    return results
-  }
-  seen.add(value)
-
-  if (Array.isArray(value)) {
-    value.slice(0, 80).forEach((item) => collectPlayerCandidates(item, results, depth + 1, seen))
-    return results
-  }
-
-  if (looksLikePlayerRecord(value)) {
-    results.push(value)
-  }
-
-  Object.values(value).forEach((child) => collectPlayerCandidates(child, results, depth + 1, seen))
-  return results
-}
-
-function scorePlayerCandidate(candidate: AnyRecord, context: {
-  championId: number | null
-  identityCandidates: string[]
-  championName: string
-}): number {
-  let score = 0
-
-  if (readBooleanByKeys(candidate, localPlayerKeys) === true) {
-    score += 100
-  }
-
-  const candidateChampionId = extractChampionId(candidate)
-  if (candidateChampionId && context.championId && candidateChampionId === context.championId) {
-    score += 40
-  }
-
-  const candidateChampionName = normalizeChampionLookupText(extractChampionName(candidate))
-  const contextChampionName = normalizeChampionLookupText(context.championName)
-  if (candidateChampionName && contextChampionName && candidateChampionName === contextChampionName) {
-    score += 30
-  }
-
-  const candidateIdentities = collectIdentityCandidates(candidate)
-  if (candidateIdentities.some((identity) => context.identityCandidates.includes(identity))) {
-    score += 80
-  }
-
-  if (hasAnyStats(extractStats(candidate))) {
-    score += 10
-  }
-
-  return score
-}
-
-function selectPlayerRecord(payload: unknown, context: {
-  championId: number | null
-  identityCandidates: string[]
-  championName: string
-}): AnyRecord | null {
-  const candidates = collectPlayerCandidates(payload)
-  if (!candidates.length) {
-    return null
-  }
-
-  const ranked = candidates
-    .map((candidate) => ({
-      candidate,
-      score: scorePlayerCandidate(candidate, context),
-    }))
-    .sort((left, right) => right.score - left.score)
-
-  if (ranked[0]?.score > 0 || ranked.length === 1) {
-    return ranked[0].candidate
-  }
-
-  return null
+  return best
 }
 
 function isKnownAugmentValue(value: unknown, augmentBaseById: Record<string, any>): number | null {
@@ -826,9 +744,9 @@ function mergeAugments(existing: SnapshotAugment[], incoming: SnapshotAugment[] 
   return result.filter((augment) => augment.id != null || augment.name).slice(0, 6)
 }
 
-function mergeSnapshot(update: SnapshotUpdate): void {
+function mergeSnapshot(currentSnapshot: PostGameShareSnapshot, update: SnapshotUpdate): PostGameShareSnapshot {
   const sources = new Set([...currentSnapshot.sources, ...(update.sources || [])].filter(Boolean))
-  currentSnapshot = {
+  return {
     ...currentSnapshot,
     ...update,
     champion: mergeChampion(currentSnapshot.champion, update.champion),
@@ -930,40 +848,31 @@ async function decorateAugments(
   })
 }
 
-async function buildSnapshotUpdateFromPayload(params: {
-  payload: unknown
+async function buildSnapshotUpdateFromPayload(
+  currentSnapshot: PostGameShareSnapshot,
+  payload: unknown,
   source: string
-  gameflowSession?: unknown
-  currentSummoner?: unknown
-}): Promise<SnapshotUpdate> {
-  const payloadRecord = isRecord(params.payload) ? params.payload : {}
-  const activePlayer = isRecord(payloadRecord.activePlayer) ? payloadRecord.activePlayer : {}
-  const localPlayer = isRecord(payloadRecord.localPlayer) ? payloadRecord.localPlayer : null
-  const championIdFromSession = getLikelyChampionIdFromGameflowSession(params.gameflowSession)
-  const championIdFromStore = toPositiveInteger(store.get('lastSelectedChampionId'))
+): Promise<SnapshotUpdate | null> {
+  if (!isRecord(payload)) return null
+  const gameId = getGameId(payload)
+  if (gameId && currentSnapshot.gameId && gameId !== currentSnapshot.gameId) return null
+  const activePlayer = isRecord(payload.activePlayer) ? payload.activePlayer : {}
+  const activeIdentities = collectIdentityCandidates(activePlayer)
+  if (matchIdentity(activeIdentities, currentSnapshot.identityCandidates) < 0) return null
+  const identities = [...currentSnapshot.identityCandidates, ...activeIdentities]
+  const selectedPlayer = selectPlayerRecord(payload, identities)
+  if (!selectedPlayer) return null
+
+  // Live Client often provides only rawChampionName. The gameflow roster is not ordered by ownership.
+  const selectedChampionName = getStringValue(selectedPlayer.championName) ||
+    extractChampionName(selectedPlayer) || extractChampionName(activePlayer)
+  const rawName = getStringValue(selectedPlayer.rawChampionName)
+  const playerChampionId = extractChampionId(selectedPlayer) ||
+    await resolveChampionIdFromName(rawName) || await resolveChampionIdFromName(selectedChampionName)
   const activeChampionId = extractChampionId(activePlayer)
-  const activeChampionName = extractChampionName(activePlayer)
-  const summonerIdentityCandidates = collectIdentityCandidates(params.currentSummoner)
-  const activeIdentityCandidates = collectIdentityCandidates(activePlayer)
-  const context = {
-    championId: activeChampionId || championIdFromSession || currentSnapshot.champion.id || championIdFromStore,
-    identityCandidates: [
-      ...new Set([
-        ...currentSnapshot.identityCandidates,
-        ...summonerIdentityCandidates,
-        ...activeIdentityCandidates,
-      ]),
-    ],
-    championName: activeChampionName || currentSnapshot.champion.name || '',
-  }
-  const selectedPlayer = localPlayer && looksLikePlayerRecord(localPlayer)
-    ? localPlayer
-    : selectPlayerRecord(params.payload, context) || activePlayer
-  const selectedChampionName = extractChampionName(selectedPlayer) || activeChampionName
-  const championId =
-    extractChampionId(selectedPlayer) ||
-    context.championId ||
-    (selectedChampionName ? await resolveChampionIdFromName(selectedChampionName) : null)
+  const championId = playerChampionId || activeChampionId || currentSnapshot.champion.id
+  if ((activeChampionId && championId !== activeChampionId) ||
+      (currentSnapshot.champion.id && championId !== currentSnapshot.champion.id)) return null
   const champion = await createChampion(championId, selectedChampionName)
   const augmentBaseById = await loadAugmentDetail()
   const selectedPlayerAugmentIds = collectKnownAugmentIds(selectedPlayer, augmentBaseById)
@@ -982,29 +891,33 @@ async function buildSnapshotUpdateFromPayload(params: {
       winRate: null,
       pickRate: null,
       recommendScore: null,
-      source: params.source,
+      source,
     })),
     championId
   )
   const stats = extractStats(selectedPlayer)
-  const result = readResult(selectedPlayer) !== 'unknown' ? readResult(selectedPlayer) : readResult(params.payload)
-  const gameMode = getStringValue(payloadRecord.gameMode || payloadRecord.gameData?.gameMode) || currentSnapshot.gameMode
+  const playerResult = readResult(selectedPlayer)
+  const team = Array.isArray(payload.teams) ? payload.teams.find((entry: AnyRecord) =>
+    entry?.players?.includes?.(selectedPlayer) || entry?.participants?.includes?.(selectedPlayer)) : null
+  const result = playerResult !== 'unknown' ? playerResult :
+    normalizeResult(team?.win ?? team?.result ?? payload.win ?? payload.result)
+  const gameMode = getStringValue(payload.gameMode || payload.gameData?.gameMode) || currentSnapshot.gameMode
   const queueName = gameMode.toUpperCase().includes('ARAM') ? 'ARAM' : gameMode || currentSnapshot.queueName
   const summonerName = extractSummonerName(selectedPlayer) || extractSummonerName(activePlayer) || currentSnapshot.summonerName
-  const durationSeconds = extractDurationSeconds(params.payload) ?? currentSnapshot.durationSeconds
 
   return {
-    result,
+    gameId: gameId ?? currentSnapshot.gameId,
+    result: result === 'unknown' ? currentSnapshot.result : result,
     gameMode,
     queueName,
-    durationSeconds,
+    durationSeconds: extractDurationSeconds(payload) ?? currentSnapshot.durationSeconds,
     summonerName,
     champion,
     stats,
     augments: liveAugments,
-    itemIds: readItemSlots(selectedPlayer) ?? readItemSlots(localPlayer ?? activePlayer),
-    identityCandidates: context.identityCandidates,
-    sources: [params.source],
+    itemIds: readItemSlots(selectedPlayer),
+    identityCandidates: [...activeIdentities, ...collectIdentityCandidates(selectedPlayer)],
+    sources: [source],
   }
 }
 
@@ -1101,17 +1014,8 @@ function getPosterStatus(snapshot: PostGameShareSnapshot): PostGameSharePosterDa
   return 'unavailable'
 }
 
-async function buildPosterData(reason: string, hydrateImages: boolean): Promise<PostGameSharePosterData> {
-  const [decoratedAugments, items] = await Promise.all([
-    decorateAugments(currentSnapshot.augments, currentSnapshot.champion.id),
-    getPosterItems(currentSnapshot.itemIds),
-  ])
-  currentSnapshot = {
-    ...currentSnapshot,
-    augments: decoratedAugments,
-    updatedAt: Date.now(),
-  }
-
+async function buildPosterData(currentSnapshot: PostGameShareSnapshot, reason: string, hydrateImages: boolean): Promise<PostGameSharePosterData> {
+  const items = await getPosterItems(currentSnapshot.itemIds)
   const data: PostGameSharePosterData = {
     status: getPosterStatus(currentSnapshot),
     reason,
@@ -1138,9 +1042,7 @@ async function buildPosterData(reason: string, hydrateImages: boolean): Promise<
 }
 
 export function resetPostGameShareSnapshot(reason: string): void {
-  currentSnapshot = createEmptySnapshot(reason)
-  latestPosterData = null
-  liveSnapshotAt = 0
+  currentMatch = createMatch(reason)
   logger.debug('[post-game-share] snapshot reset', { reason })
 }
 
@@ -1149,52 +1051,45 @@ export async function capturePostGameShareSnapshot(
   reason: string,
   options: { force?: boolean } = {}
 ): Promise<PostGameShareSnapshot> {
+  const match = currentMatch
   const now = Date.now()
-  if (!options.force && now - liveSnapshotAt < LIVE_SNAPSHOT_THROTTLE_MS) {
-    return currentSnapshot
+  if (!options.force && now - match.liveSnapshotAt < LIVE_SNAPSHOT_THROTTLE_MS) {
+    return match.snapshot
   }
+  match.liveSnapshotAt = now
 
-  liveSnapshotAt = now
-
+  const previous = match.snapshot
   try {
-    const [liveClientData, gameflowSession, currentSummoner] = await Promise.all([
+    const [live, session, summoner] = await Promise.all([
       lcuService.getLiveClientAllGameData(),
       lcuService.getReadOnlyJsonEndpoint('/lol-gameflow/v1/session'),
       lcuService.getCurrentSummoner(),
     ])
+    if (match !== currentMatch || previous !== match.snapshot) return currentMatch.snapshot
 
-    if (liveClientData?.data) {
-      const update = await buildSnapshotUpdateFromPayload({
-        payload: liveClientData.data,
-        source: `liveclientdata:${reason}`,
-        gameflowSession: gameflowSession?.data,
-        currentSummoner,
-      })
-      mergeSnapshot(update)
-    } else {
-      // Live Client Data can close before the first end-of-game block arrives.
-      const identityCandidates = collectIdentityCandidates(currentSummoner)
-      if (identityCandidates.length) mergeSnapshot({ identityCandidates })
-      const championId = getLikelyChampionIdFromGameflowSession(gameflowSession?.data)
-      if (championId) {
-        mergeSnapshot({
-          champion: await createChampion(championId, currentSnapshot.champion.name),
-          sources: [`gameflow-session:${reason}`],
-        })
-      }
+    const identities = collectIdentityCandidates(summoner)
+    const gameId = session?.status === 200 ? getGameId(session.data) : null
+    if (matchIdentity(identities, previous.identityCandidates) < 0 ||
+        (gameId && previous.gameId && gameId !== previous.gameId)) {
+      resetPostGameShareSnapshot('game or player changed')
+      return currentMatch.snapshot
+    }
+
+    const context = mergeSnapshot(previous, { identityCandidates: identities, gameId: gameId ?? previous.gameId })
+    const update = live?.status === 200
+      ? await buildSnapshotUpdateFromPayload(context, live.data, `liveclientdata:${reason}`)
+      : null
+    if (match === currentMatch && previous === match.snapshot) {
+      match.snapshot = update ? mergeSnapshot(context, update) : context
     }
   } catch (error) {
-    const err = error as Error
-    logger.debug('[post-game-share] live snapshot failed:', {
-      reason,
-      error: err.message,
-    })
+    logger.debug('[post-game-share] live snapshot failed:', { reason, error: (error as Error).message })
   }
 
-  return currentSnapshot
+  return currentMatch.snapshot
 }
 
-async function captureEndOfGameStats(lcuService: LCUService, reason: string): Promise<void> {
+async function captureEndOfGameStats(match: typeof currentMatch, lcuService: LCUService, reason: string): Promise<void> {
   const endpoints = [
     '/lol-end-of-game/v1/eog-stats-block',
     '/lol-end-of-game/v1/gameclient-eog-stats-block',
@@ -1203,79 +1098,81 @@ async function captureEndOfGameStats(lcuService: LCUService, reason: string): Pr
   let hasFinalStats = false
   for (const endpoint of endpoints) {
     const result = await lcuService.getReadOnlyJsonEndpoint(endpoint)
-    if (!result || result.status < 200 || result.status >= 300 || !result.data) {
-      continue
-    }
+    if (match !== currentMatch) return
+    if (!result || result.status < 200 || result.status >= 300 || !result.data) continue
 
-    const update = await buildSnapshotUpdateFromPayload({
-      payload: result.data,
-      source: `eog:${endpoint}:${reason}`,
-    })
+    const update = await buildSnapshotUpdateFromPayload(match.snapshot, result.data, `eog:${endpoint}:${reason}`)
+    if (match !== currentMatch) return
+    if (!update) continue
     if (hasFinalStats) {
       // The secondary block can contain final equipment but older scores.
-      if (update.itemIds && update.champion?.id === currentSnapshot.champion.id) {
-        mergeSnapshot({ itemIds: update.itemIds, sources: update.sources })
+      if (update.itemIds && update.champion?.id === match.snapshot.champion.id) {
+        match.snapshot = mergeSnapshot(match.snapshot, { itemIds: update.itemIds, sources: update.sources })
       }
       return
     }
-    mergeSnapshot(update)
+    match.snapshot = mergeSnapshot(match.snapshot, update)
     hasFinalStats = hasAnyStats(update.stats || createEmptyStats())
     if (hasFinalStats && update.itemIds) return
   }
 }
 
+async function supersededPoster(): Promise<PosterResult> {
+  return { success: false, data: await buildPosterData(createEmptySnapshot('superseded'), 'superseded', false) }
+}
+
 export async function preparePostGameSharePosterData(
   lcuService: LCUService,
   reason: string
-): Promise<{ success: boolean; data: PostGameSharePosterData; error?: string }> {
-  if (preparePosterPromise) {
-    return preparePosterPromise
+): Promise<PosterResult> {
+  const match = currentMatch
+  if (match.pending) {
+    // A new settlement phase can provide the final scoreboard while the previous image is loading.
+    if (!reason.startsWith('LCU phase ')) return match.pending
+    await match.pending
+    if (match !== currentMatch) return supersededPoster()
+    if (match.pending) return match.pending
   }
 
-  preparePosterPromise = (async () => {
+  match.pending = (async () => {
     try {
       await capturePostGameShareSnapshot(lcuService, reason, { force: true })
-      await captureEndOfGameStats(lcuService, reason)
-      latestPosterData = await buildPosterData(reason, true)
+      if (match !== currentMatch) return supersededPoster()
+      await captureEndOfGameStats(match, lcuService, reason)
+      if (match !== currentMatch) return supersededPoster()
+      const data = await buildPosterData(match.snapshot, reason, true)
+      if (match !== currentMatch) return supersededPoster()
+      match.latest = data
       logger.info('[post-game-share] poster data prepared', {
-        status: latestPosterData.status,
-        championId: latestPosterData.champion.id,
-        augmentIds: latestPosterData.augments.map((augment) => augment.id),
-        sources: latestPosterData.sources,
+        status: data.status,
+        championId: data.champion.id,
+        augmentIds: data.augments.map((augment) => augment.id),
+        sources: data.sources,
       })
-      return {
-        success: true,
-        data: latestPosterData,
-      }
+      return { success: true, data }
     } catch (error) {
       const err = error as Error
       logger.warn('[post-game-share] poster data preparation failed:', err.message)
-      const fallback = await buildPosterData(reason, false)
-      latestPosterData = fallback
-      return {
-        success: false,
-        data: fallback,
-        error: err.message,
-      }
+      const fallback = await buildPosterData(match.snapshot, reason, false)
+      if (match !== currentMatch) return supersededPoster()
+      match.latest = fallback
+      return { success: false, data: fallback, error: err.message }
     } finally {
-      preparePosterPromise = null
+      match.pending = null
     }
   })()
 
-  return preparePosterPromise
+  return match.pending
 }
 
 export async function getLatestPostGameSharePosterData(
   lcuService: LCUService,
   reason = 'manual'
-): Promise<{ success: boolean; data: PostGameSharePosterData; error?: string }> {
-  if (latestPosterData && latestPosterData.status !== 'unavailable') {
-    return {
-      success: true,
-      data: latestPosterData,
-    }
+): Promise<PosterResult> {
+  if (currentMatch.pending) return currentMatch.pending
+  if (currentMatch.latest && currentMatch.latest.status !== 'unavailable') {
+    return { success: true, data: currentMatch.latest }
   }
-
   return preparePostGameSharePosterData(lcuService, reason)
 }
 
@@ -1357,7 +1254,8 @@ export async function createMockPostGameSharePosterData(): Promise<{
       championId
     )
 
-    currentSnapshot = {
+    const preview: PostGameShareSnapshot = {
+      gameId: null,
       result: 'victory',
       gameMode: 'ARAM',
       queueName: 'ARAM',
@@ -1382,19 +1280,16 @@ export async function createMockPostGameSharePosterData(): Promise<{
       updatedAt: Date.now(),
     }
 
-    latestPosterData = await hydratePosterImages(await buildPosterData('mock', false))
     return {
       success: true,
-      data: latestPosterData,
+      data: await buildPosterData(preview, 'mock', true),
     }
   } catch (error) {
     const err = error as Error
     logger.warn('[post-game-share] mock poster generation failed:', err.message)
-    const fallback = await buildPosterData('mock-fallback', false)
-    latestPosterData = fallback
     return {
       success: false,
-      data: fallback,
+      data: await buildPosterData(createEmptySnapshot('mock-fallback'), 'mock-fallback', false),
       error: err.message,
     }
   }
