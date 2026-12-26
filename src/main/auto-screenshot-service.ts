@@ -14,6 +14,7 @@ import {
     FULL_OCR_BACKOFF_MS,
     GATE_CAPTURE_THUMBNAIL_SIZE,
     NATIVE_SELECTION_INTERVAL_MS,
+    candidateGateInterval,
     nativeCaptureInterval,
     resolveCandidateStreak,
     resolveCaptureStage,
@@ -206,7 +207,7 @@ class AutoScreenshotService {
                 this._emitLiveAdvisorAugmentChange('selection-completed')
             }
             this.clearAugmentState('tencent-selection-completed')
-        }, timing => this._onTencentCandidatesReady(timing))
+        }, timing => this._onTencentCandidatesReady(timing), () => this._onStatAnvilOpened())
         this.isRunning = false
         this.intervalId = null
         this.interval = 5000 // 默认5秒
@@ -506,7 +507,7 @@ class AutoScreenshotService {
             this.isAnalysisAllowedByGameflow()
     }
 
-    clearAugmentState(reason = 'gameflow-cleared') {
+    clearAugmentState(reason = 'gameflow-cleared', notify = true) {
         this.selectionTiming = null
         const previousIds = this.lastDetectedAugmentIds
         const ageMs = this.lastDetectedAugmentAt ? Date.now() - this.lastDetectedAugmentAt : null
@@ -530,8 +531,10 @@ class AutoScreenshotService {
             previousIds,
             ageMs,
         })
-        this._notifyAugmentCleared(reason)
-        this._emitLiveAdvisorAugmentChange(reason)
+        if (notify) {
+            this._notifyAugmentCleared(reason)
+            this._emitLiveAdvisorAugmentChange(reason)
+        }
     }
 
     /**
@@ -573,6 +576,7 @@ class AutoScreenshotService {
 
     _resetNativeTiming() {
         this.nativeIdleInterval = null
+        this.fastGateWorkMs = null
         this.nativeFullCaptureMs = null
         this.captureCpu = null
         this.nextEarlyConfirmationAt = 0
@@ -580,8 +584,10 @@ class AutoScreenshotService {
 
     _getCurrentCaptureInterval() {
         if (this.controlOwner === 'gameflow') {
-            if (this.captureMode === 'idle' && Date.now() < this.tencentCaptureUntil && this.tencentSource.getCandidates()) {
-                return Math.min(this.interval, this.nativeIdleInterval ?? 500, 500)
+            const now = Date.now()
+            if (this.captureMode === 'idle' && now < this.tencentCaptureUntil && this.tencentSource.getCandidates()) {
+                const interval = Math.min(this.interval, this.nativeIdleInterval ?? 500, 500)
+                return candidateGateInterval(interval, this.fastGateWorkMs, now - this.tencentCandidateTiming?.observedAt)
             }
             const activeInterval = this.nativeFullCaptureMs == null || this.lastAnalysisDuration <= 0
                 ? this.interval
@@ -639,6 +645,15 @@ class AutoScreenshotService {
         }
     }
 
+    _onStatAnvilOpened() {
+        if (!this.isRunning || !this.enableAnalysis || this.gameflowPhase !== 'InProgress') return
+        this.tencentSelectionRevision++
+        this.tencentCaptureRequested = false
+        this.tencentCaptureUntil = 0
+        this.tencentCandidateTiming = null
+        this.clearAugmentState('stat-anvil', this.lastDetectedAugmentIds.length > 0)
+    }
+
     _onTencentCandidatesReady(timing) {
         if (!this.isRunning || !this.enableAnalysis || this.gameflowPhase !== 'InProgress') return
         this.tencentSelectionRevision++
@@ -668,6 +683,10 @@ class AutoScreenshotService {
      * @private
      */
     async _captureScreenshot(runId = this.runId) {
+        if (this.controlOwner === 'gameflow' && this.tencentSource.isStatAnvilActive()) {
+            this.pendingFullCapture = false
+            return { success: false, error: 'stat-anvil' }
+        }
         if (this.isCapturing) {
             logger.debug('Auto screenshot capture skipped because previous capture is still running')
             return {
@@ -741,6 +760,7 @@ class AutoScreenshotService {
             const captureTimeMs = endTime - startTime
             const nativeCapture = automatic && result.success && (native || result.backend === 'screen-capture-kit')
             this.captureCpu = nativeCapture ? sampleCaptureCpu(this.captureCpu) : null
+            this.fastGateWorkMs = null
             this.nativeFullCaptureMs = stage === 'full' && native ? captureTimeMs : null
             if (stage === 'gate') {
                 this.nativeIdleInterval = nativeCapture
@@ -780,16 +800,20 @@ class AutoScreenshotService {
                 if (stage === 'gate') {
                     this.gateScreenshotCount++
                     if (this.enableAnalysis && this.isAnalysisAllowedByGameflow()) {
-                        await this._analyzeGateScreenshot(result.buffer, runId, {
+                        const waitingForVisibility = await this._analyzeGateScreenshot(result.buffer, runId, {
                             startTime, backend: result.backend, gateCaptureMs: Math.round(captureTimeMs),
                         })
                         if (nativeCapture && this._isCurrentAnalysisRun(runId) && this.captureCpu) {
                             const workMs = performance.now() - startTime
                             this.nativeIdleInterval = nativeCaptureInterval(
                                 workMs, this.idleInterval || this.interval, 'idle', this.captureCpu.busy)
+                            const now = Date.now()
+                            if (waitingForVisibility && native && !this.captureCpu.busy && this.captureCpu.utilization != null &&
+                                this.captureMode === 'idle' && now < this.tencentCaptureUntil && workMs <= 80) {
+                                this.fastGateWorkMs = workMs
+                            }
                             // A weak first frame still needs a second small frame. Bound
                             // the extra work even when HUD elements flicker repeatedly.
-                            const now = Date.now()
                             if (native && this.captureMode === 'idle' && this.candidateStreak === 1 &&
                                 !this.pendingFullCapture && now >= this.fullOcrCooldownUntil &&
                                 now >= this.nextEarlyConfirmationAt && workMs <= 80) {
@@ -909,6 +933,7 @@ class AutoScreenshotService {
                 pendingFullCapture: this.pendingFullCapture,
                 durationMs: gateResult.durationMs,
             })
+            return !!candidates && (!gateLikely || !rerollVisible)
         } catch (error) {
             if (!this._isCurrentAnalysisRun(runId)) {
                 return
@@ -1008,7 +1033,7 @@ class AutoScreenshotService {
     async _analyzeScreenshot(imageBuffer, runId = this.runId, { gateResult = null, tencentOnly = false } = {}) {
         try {
             const selectionRevision = this.tencentSelectionRevision
-            if (Date.now() < this.tencentPickSuppressUntil) return
+            if (Date.now() < this.tencentPickSuppressUntil || this.tencentSource.isStatAnvilActive()) return
             this.analysisCount++
             const analysisStart = performance.now()
             let analysisResult = null
@@ -1029,7 +1054,7 @@ class AutoScreenshotService {
                     }
                 } catch { /* The optional gate must not prevent the existing OCR fallback. */ }
             }
-            if (!analysisResult && tencentOnly) return
+            if (selectionRevision !== this.tencentSelectionRevision || (!analysisResult && tencentOnly)) return
             if (!analysisResult) analysisResult = await analyzeScreenshot(imageBuffer)
             // A pick can arrive while OCR/gating is awaiting a result.
             if (selectionRevision !== this.tencentSelectionRevision || Date.now() < this.tencentPickSuppressUntil) return

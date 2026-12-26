@@ -46,6 +46,12 @@ export function nativeCaptureInterval(workMs: number, configuredMs: number, mode
     return Math.min(configuredMs, Math.max(floorMs, Math.ceil(workMs * 4)))
 }
 
+// A mapped offer can precede the visible cards. Limit faster probes to the opening animation.
+export function candidateGateInterval(intervalMs: number, workMs: number | null, ageMs: number): number {
+    if (workMs == null || !(ageMs >= 0 && ageMs < 1200)) return intervalMs
+    return Math.min(intervalMs, Math.max(150, Math.ceil(workMs * 3)))
+}
+
 export function resolveGameflowCaptureInterval(
     mode: AutomaticCaptureMode,
     activeIntervalMs = GAMEFLOW_ACTIVE_CAPTURE_INTERVAL_MS,

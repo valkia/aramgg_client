@@ -18,6 +18,7 @@ vi.mock('../../src/main/modules/app-paths.ts', () => ({ getLogDir: () => directo
 const puuid = 'synthetic-current-player'
 const catalogue = [{ id: 2005, key: 'ARAM_InfernoTriggered', name: 'A' }, { id: 1079, key: 'ARAM_SymphonyofWar', name: 'B' }, { id: 1361, key: 'ARAM_Quest_VoidImmolation', name: 'C' }]
 const keys = catalogue.map(a => a.key)
+const anvilKeys = ['ARAM_PrisStatAnvil_Lethality', 'ARAM_StatAnvil_Omnivamp', 'ARAM_StatAnvil_Tenacity']
 const offers = { dwSubCmd: 693, form: 'game', params: { astAugments: [...keys, '', ''].map(szAugmentName => ({ szAugmentName, chSpellSlot: -1 })) } }
 const pick = { dwSubCmd: 694, form: 'game', params: { dwAugmentIndex: 2 } }
 let now: number
@@ -105,6 +106,29 @@ describe('Tencent log codec and selection state', () => {
     state.observe({ kind: 'candidates', at: now, keys })
     expect(state.getCandidates(now + 2, catalogue)).toBeNull()
   })
+  it('recognizes only fresh, complete stat-anvil offers, including empty trailing slots', () => {
+    const state = new TencentAugmentState()
+    const offer = (values: string[]) => {
+      now++
+      state.heartbeat(now)
+      state.observe({ kind: 'candidates', at: now, keys: values })
+      return state.isStatAnvilActive(now)
+    }
+    expect(offer([...anvilKeys, '', ''])).toBe(true)
+    expect(state.isStatAnvilActive(now + 5000)).toBe(false)
+    expect(offer(['ARAM_GoldStatAnvil_Hybrid1', 'ARAM_GoldStatAnvil_HP', 'ARAM_GoldStatAnvil_MPen'])).toBe(true)
+    expect(offer(['', '', '', '', ''])).toBe(false)
+    expect(offer([anvilKeys[0], '', anvilKeys[2]])).toBe(false)
+    expect(offer([anvilKeys[0], 'ForgedByTheMaster', anvilKeys[2]])).toBe(false)
+    expect(offer(['Unknown', 'Future', 'Unknown_StatAnvil_HP'])).toBe(false)
+    expect(offer(anvilKeys)).toBe(true)
+    expect(offer(keys)).toBe(false)
+    expect(state.getCandidates(now, catalogue)?.map(a => a.key)).toEqual(keys)
+    expect(offer(anvilKeys)).toBe(true)
+    state.observe({ kind: 'selected', at: now + 1, index: 0 })
+    expect(state.isStatAnvilActive(now + 1)).toBe(false)
+  })
+
   it('falls back for partial, unmapped, ambiguous, extra or stale candidates', () => {
     const state = new TencentAugmentState()
     state.heartbeat(now)
@@ -159,6 +183,35 @@ describe('Tencent log codec and selection state', () => {
 })
 
 describe('bounded read-only tail and failover', () => {
+  it('invalidates an in-flight offer once for an anvil and never maps an anvil pick to a real card', async () => {
+    const statAnvilOpened = vi.fn()
+    const { source, options } = createSource({
+      statAnvilOpened,
+      catalogue: async () => anvilKeys.map((key, i) => ({ ...catalogue[i], key })),
+    })
+    const anvil = { ...offers, params: { astAugments: [...anvilKeys, '', ''].map(szAugmentName => ({ szAugmentName })) } }
+    await appendFile(file, line(anvil))
+    await source.poll()
+    now += 100
+    await appendFile(file, line(anvil))
+    await source.poll()
+    expect(statAnvilOpened).toHaveBeenCalledOnce()
+    expect(source.isStatAnvilActive()).toBe(true)
+    expect(source.getCandidates()).toBeNull()
+    expect(options.candidatesReady).not.toHaveBeenCalled()
+    now += 100
+    await appendFile(file, line(pick))
+    await source.poll()
+    expect(source.isStatAnvilActive()).toBe(false)
+    expect(options.selected).toHaveBeenCalledWith(expect.objectContaining({ key: anvilKeys[2], id: null }))
+    now += 100
+    await appendFile(file, line(anvil))
+    await source.poll()
+    expect(source.isStatAnvilActive()).toBe(true)
+    source.stop()
+    expect(source.isStatAnvilActive()).toBe(false)
+  })
+
   it('exports ordered 693 offers even without a complete mapping or a visible panel', async () => {
     vi.stubEnv('ARAMGG_GAME_DIAGNOSTICS', '0')
     const { source } = createSource({ diagnostic: logTencentAugmentDiagnostic })

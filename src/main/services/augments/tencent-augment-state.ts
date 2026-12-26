@@ -4,9 +4,14 @@ import { isAugmentSlotCount } from '../../../shared/augment-slots.ts'
 export type AugmentEntry = { id: number | string; key?: string | null; name: string; rarity?: string; [key: string]: unknown }
 export const TENCENT_SOURCE_STALE_MS = 15_000
 export const TENCENT_CANDIDATE_MAX_AGE_MS = 60_000
+const STAT_ANVIL_GUARD_MS = 5000
+
+export function isStatAnvilKey(key: string | null): boolean {
+  return !!key && /^ARAM_(?:Gold|Pris)?StatAnvil_[A-Za-z0-9_]+$/.test(key)
+}
 
 export function findTencentCandidate(key: string, catalogue: AugmentEntry[]): AugmentEntry | null {
-  if (!key) return null
+  if (!key || isStatAnvilKey(key)) return null
   const matches = catalogue.filter(entry => entry.key === key && Number.isSafeInteger(Number(entry.id)) && Number(entry.id) > 0)
   return matches.length === 1 && matches[0].name ? matches[0] : null
 }
@@ -21,6 +26,15 @@ export class TencentAugmentState {
 
   get candidateObservedAt(): number | null { return this.candidates?.at ?? null }
   get candidateKeys(): readonly string[] | null { return this.candidates?.keys ?? null }
+
+  // Stat anvils share the offer event. Only trust a complete three-slot offer with optional empty padding.
+  isStatAnvilActive(now: number): boolean {
+    const offer = this.candidates
+    if (!offer || now < offer.at || now - offer.at >= STAT_ANVIL_GUARD_MS ||
+        now - this.lastRecordAt > TENCENT_SOURCE_STALE_MS) return false
+    const { keys } = offer
+    return keys.length >= 3 && keys.every((key, i) => i < 3 ? isStatAnvilKey(key) : !key)
+  }
 
   reset(): void {
     this.candidates = this.lastNonempty = null

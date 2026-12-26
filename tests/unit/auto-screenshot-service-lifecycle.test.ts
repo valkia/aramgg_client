@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveCaptureStage } from '../../src/main/auto-screenshot-policy.ts'
 
 const mocks = vi.hoisted(() => ({
-  tencentSource: { start: vi.fn(), stop: vi.fn(), getCandidates: vi.fn(() => null) },
+  tencentSource: { start: vi.fn(), stop: vi.fn(), getCandidates: vi.fn(() => null), isStatAnvilActive: vi.fn(() => false) },
+  onStatAnvil: null as null | (() => void),
   onTencentSelection: null as null | ((details: { at: number; index: number; key: string | null; id: number | null }) => void),
   onTencentCandidates: null as null | ((timing: { observedAt: number; receivedAt: number }) => void),
   captureScreenshot: vi.fn(),
@@ -25,9 +26,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../src/main/services/augments/tencent-augment-runtime.ts', () => ({
-  createTencentAugmentSource: (selected, candidatesReady) => {
+  createTencentAugmentSource: (selected, candidatesReady, statAnvilOpened) => {
     mocks.onTencentSelection = selected
     mocks.onTencentCandidates = candidatesReady
+    mocks.onStatAnvil = statAnvilOpened
     return mocks.tencentSource
   },
 }))
@@ -116,6 +118,7 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     vi.clearAllMocks()
     vi.stubEnv('ARAMGG_GAME_DIAGNOSTICS', undefined)
     mocks.tencentSource.getCandidates.mockReturnValue(null)
+    mocks.tencentSource.isStatAnvilActive.mockReturnValue(false)
     mocks.getPreference.mockReturnValue(null)
     mocks.captureWindowsGame.mockResolvedValue(null)
     mocks.windows.length = 0
@@ -127,6 +130,63 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
+  })
+
+  it('skips stat anvils without spinning, then handles a fresh mapped offer immediately', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.preferScreenCapture = true
+    service.restoreSessionSelectedAugments([1211, 1077, 3018, 3086])
+    const clear = vi.spyOn(service, '_notifyAugmentCleared').mockImplementation(() => {})
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+    const capture = vi.spyOn(service, '_captureScreenshot')
+    mocks.tencentSource.isStatAnvilActive.mockReturnValue(true)
+    mocks.onStatAnvil!()
+    service._scheduleNextCapture(0)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(capture).toHaveBeenCalledTimes(2)
+    expect(service.pendingFullCapture).toBe(false)
+    expect(clear).not.toHaveBeenCalled()
+    expect(mocks.captureWindowsGame).not.toHaveBeenCalled()
+    expect(mocks.captureScreenshot).not.toHaveBeenCalled()
+    await service._analyzeScreenshot(Buffer.from('stat-anvil'))
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
+    expect(service.getLiveAdvisorAugmentState().myAugments).toEqual([1211, 1077, 3018, 3086])
+
+    mocks.tencentSource.isStatAnvilActive.mockReturnValue(false)
+    mocks.tencentSource.getCandidates.mockReturnValue([1, 2, 3].map(id => ({ id })))
+    mocks.captureWindowsGame.mockResolvedValue({ width: 640, height: 360 })
+    mocks.analyzeScreenshotGate.mockResolvedValue({ success: true, likely: true, rerollVisible: true, slotCount: 3 })
+    mocks.onTencentCandidates!({ observedAt: Date.now(), receivedAt: Date.now() })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(service.lastDetectedAugmentIds).toEqual(['1', '2', '3'])
+  })
+
+  it('drops pending OCR and clears a previous recommendation once when a stat anvil opens', async () => {
+    const service = createRunningIdleService()
+    service.captureMode = 'active-selection'
+    service.lastDetectedAugmentIds = ['1', '2', '3']
+    service.lastDetectedAugments = [1, 2, 3].map(id => ({ id }))
+    service.pendingAnalysisBuffer = Buffer.from('pending')
+    const clear = vi.spyOn(service, '_notifyAugmentCleared').mockImplementation(() => {})
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+    let finish!: (value: unknown) => void
+    mocks.analyzeScreenshot.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = service._analyzeScreenshot(Buffer.from('old'))
+    mocks.tencentSource.isStatAnvilActive.mockReturnValue(true)
+    mocks.onStatAnvil!()
+    mocks.onStatAnvil!()
+    finish({ success: true, analysis: { slotCount: 3, cardCount: 3, confidence: 1,
+      isAugmentPhase: true, augments: [{ id: 1 }, { id: 1404 }, { id: 3 }] } })
+    await pending
+    expect(clear).toHaveBeenCalledExactlyOnceWith('stat-anvil')
+    expect(notify).not.toHaveBeenCalled()
+    expect(service.pendingAnalysisBuffer).toBeNull()
+    expect(service.captureMode).toBe('idle')
+    expect(service.lastDetectedAugmentIds).toEqual([])
   })
 
   it('keeps all five chosen augments in order until the match ends', () => {
@@ -337,6 +397,68 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     service.setGameflowPhase('WaitingForStats')
     expect(await capture).toMatchObject({ success: false, error: 'capture-stopped' })
     expect(mocks.captureScreenshot).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { busy: false, visibleAt: 850, firstAt: 950 },
+    { busy: true, visibleAt: 850, firstAt: 1049 },
+  ])('候选先于界面出现时，按负载限时复查且仍等待可见按钮，busy=$busy', async ({ busy, visibleAt, firstAt }) => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.preferScreenCapture = true
+    service.pendingFullCapture = false
+    service.captureCpu = { at: performance.now(), busy, utilization: busy ? 0.95 : 0.2, idle: 50, total: 1000 }
+    const start = Date.now()
+    mocks.captureWindowsGame.mockImplementation(async width => {
+      const visible = Date.now() - start >= visibleAt
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return { width, visible }
+    })
+    mocks.tencentSource.getCandidates.mockReturnValue([1, 2, 3].map(id => ({ id })))
+    mocks.analyzeScreenshotGate.mockImplementation(async frame => ({
+      success: true, likely: true, rerollVisible: frame.visible, slotCount: 3,
+    }))
+    const notify = vi.spyOn(service, '_notifyAugmentDetected').mockResolvedValue(undefined)
+    mocks.onTencentCandidates!({ observedAt: start, receivedAt: start })
+    await vi.advanceTimersByTimeAsync(firstAt - 1)
+    expect(notify).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(notify).toHaveBeenCalledOnce()
+    expect(mocks.captureWindowsGame.mock.calls.every(([width]) => width === 640)).toBe(true)
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
+    expect(service.captureMode).toBe('active-selection')
+  })
+
+  it('limits extra native probes and leaves unknown load, slow frames and failed gates alone', async () => {
+    vi.useFakeTimers()
+    const service = createRunningIdleService()
+    service.interval = 500
+    service.idleInterval = 1500
+    service.pendingFullCapture = false
+    service.preferScreenCapture = true
+    const start = Date.now()
+    service.tencentCaptureUntil = start + 2000
+    service.tencentCandidateTiming = { observedAt: start, receivedAt: start }
+    mocks.tencentSource.getCandidates.mockReturnValue([1, 2, 3].map(id => ({ id })))
+    mocks.analyzeScreenshotGate.mockResolvedValue({ success: true, likely: false, rerollVisible: false })
+    const check = async (ms: number, utilization: number | null) => {
+      service.captureCpu = { at: performance.now(), busy: false, utilization, idle: 50, total: 1000 }
+      mocks.captureWindowsGame.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ width: 640 }), ms)))
+      const capture = service._captureScreenshot()
+      await vi.advanceTimersByTimeAsync(ms)
+      await capture
+      return service._getCurrentCaptureInterval()
+    }
+    expect(await check(50, null)).toBe(250)
+    expect(await check(90, 0.2)).toBe(360)
+    mocks.analyzeScreenshotGate.mockResolvedValueOnce({ success: false })
+    expect(await check(50, 0.2)).toBe(250)
+    expect(await check(50, 0.2)).toBe(150)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(service._getCurrentCaptureInterval()).toBe(250)
+    expect(mocks.analyzeScreenshot).not.toHaveBeenCalled()
   })
 
   it('整机高负载时腾讯新候选仍立即唤醒小图检查，无需 OCR', async () => {

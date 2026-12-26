@@ -5,6 +5,7 @@ import {
   GAMEFLOW_ACTIVE_CAPTURE_INTERVAL_MS,
   GAMEFLOW_CAPTURE_THUMBNAIL_SIZE,
   GAMEFLOW_IDLE_CAPTURE_INTERVAL_MS,
+  candidateGateInterval,
   nativeCaptureInterval,
   resolveCandidateStreak,
   resolveCaptureStage,
@@ -19,6 +20,15 @@ import {
 } from '../../src/main/auto-screenshot-policy.ts'
 
 describe('automatic screenshot policy', () => {
+  it('bounds extra checks to a fresh candidate and preserves faster existing schedules', () => {
+    expect(candidateGateInterval(250, 45, 70)).toBe(150)
+    expect(candidateGateInterval(250, 65, 1199)).toBe(195)
+    expect(candidateGateInterval(120, 60, 300)).toBe(120)
+    expect(candidateGateInterval(250, 60, 1200)).toBe(250)
+    expect(candidateGateInterval(250, 60, -1)).toBe(250)
+    expect(candidateGateInterval(500, null, 50)).toBe(500)
+  })
+
   it('bounds native polling on fast frames and backs off on slow displays', () => {
     expect(nativeCaptureInterval(15, 1500, 'idle')).toBe(250)
     expect(nativeCaptureInterval(120, 1500, 'idle')).toBe(480)

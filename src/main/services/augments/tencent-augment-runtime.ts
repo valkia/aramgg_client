@@ -30,6 +30,7 @@ export function logTencentAugmentDiagnostic(event: string, details: Record<strin
 export function createTencentAugmentSource(
   selected: ConstructorParameters<typeof TencentAugmentSource>[0]['selected'],
   candidatesReady?: ConstructorParameters<typeof TencentAugmentSource>[0]['candidatesReady'],
+  statAnvilOpened?: () => void,
 ): TencentAugmentSource {
   let lastDiscovery = 0
   let discovered: string | null = null
@@ -74,6 +75,7 @@ export function createTencentAugmentSource(
     watch: watchTencentLog,
     selected,
     candidatesReady,
+    statAnvilOpened,
     diagnostic: logTencentAugmentDiagnostic,
   })
 }

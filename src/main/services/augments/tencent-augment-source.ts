@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { createTencentLogKey, decodeTencentLogLine, isTencentRegion } from './tencent-log-codec.ts'
 import { TencentLogTail } from './tencent-log-tail.ts'
-import { findTencentCandidate, TencentAugmentState, TENCENT_SOURCE_STALE_MS } from './tencent-augment-state.ts'
+import { findTencentCandidate, isStatAnvilKey, TencentAugmentState, TENCENT_SOURCE_STALE_MS } from './tencent-augment-state.ts'
 import type { AugmentEntry } from './tencent-augment-state.ts'
 
 type Identity = { region: string; puuid: string }
@@ -16,6 +16,7 @@ type Options = {
   catalogue: () => Promise<AugmentEntry[]>
   selected: (details: { at: number; index: number; key: string | null; id: number | null }) => void
   candidatesReady?: (timing: TencentCandidateTiming) => void
+  statAnvilOpened?: () => void
   diagnostic: (event: string, details: Record<string, unknown>) => void
   now?: () => number
 }
@@ -72,6 +73,10 @@ export class TencentAugmentSource {
     this.tail = null
     this.entries = []
     this.clearState()
+  }
+
+  isStatAnvilActive(): boolean {
+    return this.active && this.state.isStatAnvilActive(this.now())
   }
 
   getCandidates(): AugmentEntry[] | null {
@@ -255,11 +260,14 @@ export class TencentAugmentSource {
         const observedAt = new Date(record.at).toISOString()
         if (record.event.kind === 'candidates') {
           if (this.state.candidateObservedAt === record.at) this.candidateReceivedAt = this.now()
-          if (!isDeepStrictEqual(previousKeys, this.state.candidateKeys)) this.logCandidateOffer(record.event.keys, observedAt)
+          if (!isDeepStrictEqual(previousKeys, this.state.candidateKeys)) {
+            this.logCandidateOffer(record.event.keys, observedAt)
+            if (this.isStatAnvilActive()) this.options.statAnvilOpened?.()
+          }
         }
         this.options.diagnostic('event', { observedAt, ...record.event })
         if (selection?.selected) {
-          const matches = this.entries.filter(a => a.key === selection.key)
+          const matches = isStatAnvilKey(selection.key) ? [] : this.entries.filter(a => a.key === selection.key)
           const id = matches.length === 1 && Number.isSafeInteger(Number(matches[0].id)) && Number(matches[0].id) > 0 ? Number(matches[0].id) : null
           this.options.selected({ at: record.at, index: selection.index!, key: selection.key, id })
         }
