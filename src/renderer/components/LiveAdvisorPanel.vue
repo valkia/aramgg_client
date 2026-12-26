@@ -1,6 +1,7 @@
 <template>
   <LiveAdvisorQuickCard
     v-if="compact"
+    ref="resultView"
     :status-text="compactStatus"
     :top-threat="compactTopThreat"
     :next-item="compactItem"
@@ -60,6 +61,7 @@
     />
     <LiveAdvisorResult
       v-if="advice"
+      ref="resultView"
       :advice="advice"
       :quota="quota"
       :show-augments="showLiveAugmentAdvice"
@@ -70,6 +72,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { observePaintedAdvice } from './live-advisor/painted.ts'
 import { useI18n } from 'vue-i18n'
 import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
 import { ExternalLink, KeyRound } from 'lucide-vue-next'
@@ -201,6 +204,22 @@ async function refreshSnapshot() {
 }
 
 const reportedResults = new Set<string>()
+const resultView = ref<{ $el: Element } | null>(null)
+watch(() => lastResult.value?.observationId, (id, _, cleanup) => {
+  const result = lastResult.value
+  if (!id || props.preview || !result?.displayPending || !result.success || !result.data || result.snapshot?.source !== 'live-client'
+    || !hasLiveAdvisorApi() || !window.electronAPI?.liveAdvisor?.reportDisplay) return
+  const report = (outcome: 'visible' | 'closed') => {
+    void electronAPI.liveAdvisor.reportDisplay(id, outcome).catch(() => {})
+  }
+  cleanup(observePaintedAdvice(() => {
+    const current = lastResult.value
+    if (current?.observationId !== id || !advice.value || advice.value !== current.data || props.preview) return null
+    const el = resultView.value?.$el
+    if (!el) return null
+    return props.compact ? el.querySelector('[data-online-advice]') : el
+  }, report))
+}, { flush: 'post' })
 function applyResult(result: LiveAdvisorAnalyzeResult) {
   lastResult.value = result
   if (result.quota) quota.value = result.quota
@@ -278,7 +297,7 @@ async function runAnalyze(useSampleMatch: boolean) {
     updateSnapshot(res.snapshot)
     applyResult(res)
     if (!res.success || !res.data) { logUiInfo('analyze-error-shown', { errorCode: res.errorCode ?? null, httpStatus: res.httpStatus ?? null }); return }
-    logUiInfo('analyze-result-rendered', { championId: res.data.champion.id, augments: res.data.augmentRecommendation?.candidates.length ?? 0, items: res.data.itemRecommendation?.nextItems.length ?? 0, latencyMs: res.data.meta.latencyMs })
+    logUiInfo('analyze-result-received', { championId: res.data.champion.id, augments: res.data.augmentRecommendation?.candidates.length ?? 0, items: res.data.itemRecommendation?.nextItems.length ?? 0, latencyMs: res.data.meta.latencyMs })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     lastResult.value = { success: false, error: message }

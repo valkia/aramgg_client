@@ -1,3 +1,4 @@
+import { BrowserWindow } from 'electron'
 import type { LiveAdvisorAnalyzeOptions } from '../../../shared/live-advisor-types.ts'
 import { getMainWindow, notifyAllWindows } from '../../modules/window-manager.ts'
 import { trustedIpcMain as ipcMain } from '../../security/trusted-ipc.ts'
@@ -5,6 +6,7 @@ import {
   clearLiveAdvisorApiKey,
   collectLiveAdvisorSnapshot,
   getLiveAdvisorKeyStatus,
+  reportAdvisorDisplay,
   setLiveAdvisorApiKey,
 } from './service.ts'
 import {
@@ -13,6 +15,13 @@ import {
 } from './session.ts'
 
 export function registerLiveAdvisorIpcHandlers(): void {
+  ipcMain.handle('live-advisor-display', (event, id: unknown, status: unknown) => {
+    if (status === 'visible') {
+      const owner = BrowserWindow.fromWebContents(event.sender)
+      if (!owner?.isVisible() || owner.isMinimized()) return
+    }
+    reportAdvisorDisplay(id, status)
+  })
   ipcMain.handle('live-advisor-get-key-status', () => getLiveAdvisorKeyStatus())
   ipcMain.handle('live-advisor-get-session', () => getLiveAdvisorSession())
   ipcMain.handle('live-advisor-refresh-quota', () => refreshLiveAdvisorQuota())

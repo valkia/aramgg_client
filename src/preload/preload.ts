@@ -203,6 +203,7 @@ const electronAPI: ElectronAPI = {
     getRecap: () => ipcRenderer.invoke('live-advisor-get-recap'),
     deleteRecap: (endedAt) => ipcRenderer.invoke('live-advisor-delete-recap', endedAt),
     analyze: (options) => ipcRenderer.invoke('live-advisor-analyze', options),
+    reportDisplay: (id, status) => ipcRenderer.invoke('live-advisor-display', id, status),
   },
   events: { on, once },
 }

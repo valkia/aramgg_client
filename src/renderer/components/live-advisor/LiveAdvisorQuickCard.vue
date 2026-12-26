@@ -5,14 +5,14 @@
   >
     <div class="flex items-center justify-between gap-2">
       <h3 class="m-0 font-semibold text-[var(--lol-gold-2)]">{{ t('liveAdvisor.tabLabel') }}</h3>
-      <span v-if="topThreat" class="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+      <span v-if="topThreat" data-online-advice class="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
         {{ topThreat }}
       </span>
       <span v-else class="text-[10px] text-[var(--lol-muted)]">{{ statusText }}</span>
     </div>
 
     <!-- 下一件装备 + 立买过渡小件 -->
-    <div v-if="nextItem" class="mt-2 space-y-1.5 rounded-lg border border-white/10 bg-[#060f18]/85 p-2">
+    <div v-if="nextItem" data-online-advice class="mt-2 space-y-1.5 rounded-lg border border-white/10 bg-[#060f18]/85 p-2">
       <div class="flex items-center gap-2">
         <img :src="getItemIconUrl(nextItem.id)" alt="" class="h-7 w-7 shrink-0 rounded-md border border-white/15" />
         <div class="min-w-0 flex-1">
@@ -39,7 +39,7 @@
     </div>
 
     <!-- 有本轮候选海克斯时：显示候选排序（首选高光） -->
-    <div v-if="candidateChoices.length" class="mt-2">
+    <div v-if="candidateChoices.length" :data-online-advice="showOnlineCandidates ? '' : undefined" class="mt-2">
       <div class="mb-1 flex items-center justify-between gap-2 text-[10px] text-[var(--lol-muted)]">
         <span>{{ t('liveAdvisor.quick.augments') }}</span>
         <span>{{ showOnlineCandidates || preview ? t('liveAdvisor.quick.liveScore') : t('liveAdvisor.quick.localWinRate') }}</span>

@@ -707,6 +707,7 @@ export interface ElectronAPI {
     getRecap(): Promise<LiveAdvisorRecap | null>
     deleteRecap(endedAt: number): Promise<OperationResult>
     analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>
+    reportDisplay(id: string, status: 'visible' | 'closed'): Promise<void>
   }
   events: {
     on<K extends ElectronEventChannel>(

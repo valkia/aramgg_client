@@ -146,11 +146,12 @@ async function loadAnalyticsConfig(force = false) {
     const remoteEnabled = toBoolean(remoteAnalytics.enabled, Boolean(firebaseConfig.appId && firebaseConfig.measurementId))
     const enabled = explicitEnabled ?? toBoolean(process.env.ARAMGG_ANALYTICS_ENABLED, remoteEnabled)
 
+    const rate = Number(remoteAnalytics.sampleRate ?? process.env.ARAMGG_ANALYTICS_SAMPLE_RATE ?? 1)
     config = {
         enabled,
         provider: remoteAnalytics.provider || 'firebase',
         firebaseConfig,
-        sampleRate: Number(remoteAnalytics.sampleRate ?? process.env.ARAMGG_ANALYTICS_SAMPLE_RATE ?? 1) || 1,
+        sampleRate: Number.isFinite(rate) ? Math.min(1, Math.max(0, rate)) : 0,
     }
     lastConfigLoadAt = now
 
@@ -166,6 +167,13 @@ export async function initAnalyticsService() {
     markAnalyticsAppStarted()
     await loadAnalyticsConfig(true)
     return getAnalyticsStatus()
+}
+
+// 不触发配置刷新，不读取安装标识，也不消费其余待上报事件。
+export function advisorDisplaySampleRate(): number {
+    if (!initialized || !config?.enabled || process.env.ARAMGG_RELEASE_SMOKE_TEST === '1'
+        || getExplicitEnabledPreference() === false) return 0
+    return config.sampleRate
 }
 
 export async function getAnalyticsStatus() {

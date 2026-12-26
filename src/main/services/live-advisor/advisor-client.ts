@@ -144,6 +144,7 @@ export async function checkAdvisorCredits(params: {
 }
 
 export async function requestLiveMatchAdvice(params: {
+  onReceipt?: (ticket: string) => void
   apiOrigin: string
   apiKey: string
   locale: SupportedDataLocale
@@ -168,6 +169,7 @@ export async function requestLiveMatchAdvice(params: {
         authorization: `Bearer ${params.apiKey}`,
         'content-type': 'application/json',
         accept: 'application/json',
+        ...(params.onReceipt && params.snapshot.source === 'live-client' ? { 'x-aramgg-advisor-display': 'live-v1' } : {}),
       },
       controller.signal,
       { transport, proxyUrl, fetchOverride: params.fetchImpl },
@@ -208,6 +210,10 @@ export async function requestLiveMatchAdvice(params: {
       }
     }
 
+    const ticket = headers.get('x-aramgg-advisor-receipt')
+    if (ticket && params.snapshot.source === 'live-client') {
+      try { params.onReceipt?.(ticket) } catch { /* 可见性统计不影响建议 */ }
+    }
     return {
       success: true,
       data: payload as LiveAdvisorResponse,

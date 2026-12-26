@@ -28,8 +28,8 @@ let initialized = false
 const pendingClientEvents: QueuedAnalyticsEvent[] = []
 
 function shouldSample(sampleRate?: number): boolean {
-  const rate = Number(sampleRate || 1)
-  return rate >= 1 || Math.random() <= rate
+  const rate = Number(sampleRate ?? 1)
+  return rate >= 1 || (rate > 0 && Math.random() < rate)
 }
 
 async function initFirebaseAnalytics(config: FirebaseOptions): Promise<Analytics | null> {

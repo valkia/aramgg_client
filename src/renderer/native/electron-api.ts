@@ -137,6 +137,7 @@ export const electronAPI: ElectronAPI = {
     getRecap: () => requireElectronAPI().liveAdvisor.getRecap(),
     deleteRecap: (endedAt) => requireElectronAPI().liveAdvisor.deleteRecap(endedAt),
     analyze: (options) => requireElectronAPI().liveAdvisor.analyze(options),
+    reportDisplay: (id, status) => requireElectronAPI().liveAdvisor.reportDisplay(id, status),
   },
   events: {
     on: (...args) => requireElectronAPI().events.on(...args),

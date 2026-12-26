@@ -1,4 +1,6 @@
 import * as electron from 'electron'
+import { advisorDisplaySampleRate } from '../analytics-service.ts'
+import { createDisplayReceipts } from './display-receipt.ts'
 import type {
   LiveAdvisorAnalyzeOptions,
   LiveAdvisorAnalyzeResult,
@@ -24,6 +26,14 @@ import {
 
 const DEFAULT_SAMPLE_CHAMPION_ID = 81 // Ezreal
 const ADVISOR_API_ORIGIN = process.env.ARAMGG_DATA_API_ORIGIN || 'https://data.dtodo.cn'
+const receipts = createDisplayReceipts(async (ticket, body) => {
+  const response = await electron.net.fetch('https://aramgg.com/api/client/v1/advisor-receipt', {
+    method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(3000),
+    headers: { 'x-aramgg-advisor-receipt': ticket, 'content-type': 'text/plain' }, body,
+  })
+  return response.status
+}, () => advisorDisplaySampleRate() > 0)
+export const reportAdvisorDisplay = receipts.report
 
 function resolveElectronSafeStorage(): SafeStorageAdapter | null {
   try {
@@ -284,7 +294,15 @@ export async function analyzeLiveMatch(
   })
 
   const requestStartedAt = Date.now()
+  const observationId = globalThis.crypto.randomUUID()
+  let measure = false
+  let displayPending = false
+  try {
+    measure = !useSampleMatch && snapshot.source === 'live-client' && ADVISOR_API_ORIGIN === 'https://data.dtodo.cn'
+      && Math.random() < advisorDisplaySampleRate() && electron.app?.isPackaged === true
+  } catch { /* 统计配置不可用时照常请求建议。 */ }
   const result = await requestLiveMatchAdvice({
+    ...(measure ? { onReceipt: (ticket: string) => { displayPending = receipts.begin(observationId, ticket) } } : {}),
     apiOrigin: ADVISOR_API_ORIGIN,
     apiKey,
     locale: snapshot.locale,
@@ -293,7 +311,8 @@ export async function analyzeLiveMatch(
   })
   const clientDurationMs = Date.now() - requestStartedAt
   // 仅供界面对同一结果去重，不随统计上传。
-  result.observationId = globalThis.crypto.randomUUID()
+  result.observationId = observationId
+  if (displayPending) result.displayPending = true
   result.durationMs = clientDurationMs
   const logPayload = summarizeAnalyzeResultForLog({ result, endpointUrl, clientDurationMs })
 

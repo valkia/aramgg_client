@@ -266,6 +266,7 @@ export type LiveAdvisorErrorCode =
 
 export interface LiveAdvisorAnalyzeResult {
   observationId?: string
+  displayPending?: boolean
   durationMs?: number
   success: boolean
   data?: LiveAdvisorResponse

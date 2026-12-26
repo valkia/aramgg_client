@@ -392,6 +392,29 @@ describe('advisor-client', () => {
     expect(result.quota?.creditsRemaining).toBe(186)
   })
 
+  it('only opts in for sampled live requests and keeps the receipt out of renderer results', async () => {
+    const sample = buildFallbackMatchSnapshot({
+      championId: 81, source: 'sample', roster: SAMPLE_ROSTER, locale: 'zh-CN', useSampleEnemies: true,
+    })
+    const live = { ...sample, source: 'live-client' as const }
+    const flags: (string | null)[] = []
+    const onReceipt = vi.fn()
+    const params = {
+      apiOrigin: 'https://data.dtodo.cn', apiKey: 'test', locale: 'zh-CN' as const, requestBody: sample.request,
+      fetchImpl: async (_url: unknown, init?: RequestInit) => {
+        flags.push(new Headers(init?.headers).get('x-aramgg-advisor-display'))
+        return Response.json({ meta: {} }, { headers: { 'x-aramgg-advisor-receipt': 'opaque-test-receipt' } })
+      },
+    }
+    await requestLiveMatchAdvice({ ...params, snapshot: sample, onReceipt })
+    await requestLiveMatchAdvice({ ...params, snapshot: live })
+    const result = await requestLiveMatchAdvice({ ...params, snapshot: live, onReceipt })
+    expect(flags).toEqual([null, null, 'live-v1'])
+    expect(onReceipt.mock.calls).toEqual([['opaque-test-receipt']])
+    expect(result.success).toBe(true)
+    expect(JSON.stringify(result)).not.toContain('opaque-test-receipt')
+  })
+
   it('normalizes 401, 429 rate-limit, and 503 responses', async () => {
     const snapshot = buildFallbackMatchSnapshot({
       championId: 81,
