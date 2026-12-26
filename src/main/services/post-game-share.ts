@@ -2,11 +2,14 @@ import { net } from 'electron'
 import logger from '../modules/logger.ts'
 import store from '../modules/app-store.ts'
 import type LCUService from './lcu/lcu-service.ts'
+import { getLocalizedAssetText } from './match-history/asset-labels.ts'
 import {
   getChampionAugmentStats,
+  getDataLocale,
   loadAugmentDetail,
   loadChampionName,
   loadChampionRoster,
+  loadItems,
 } from '../data-loader.ts'
 
 type AnyRecord = Record<string, any>
@@ -57,6 +60,7 @@ export type PostGameSharePosterData = {
   champion: PostGameShareChampion
   stats: PostGameShareStatBlock
   augments: PostGameShareAugment[]
+  items: { id: number; name: string; iconUrl: string; imageDataUrl: string | null }[]
   sources: string[]
   updatedAt: number
 }
@@ -80,6 +84,7 @@ type PostGameShareSnapshot = {
   champion: SnapshotChampion
   stats: PostGameShareStatBlock
   augments: SnapshotAugment[]
+  itemIds: number[]
   identityCandidates: string[]
   sources: string[]
   updatedAt: number
@@ -179,6 +184,7 @@ function createEmptySnapshot(reason: string): PostGameShareSnapshot {
     champion: createEmptyChampion(),
     stats: createEmptyStats(),
     augments: [],
+    itemIds: [],
     identityCandidates: [],
     sources: reason ? [reason] : [],
     updatedAt: Date.now(),
@@ -440,6 +446,28 @@ function hasAnyStats(stats: PostGameShareStatBlock): boolean {
   return Object.values(stats).some((value) => value != null)
 }
 
+// A loadout is a single snapshot, not a union of purchases. Slot 6 is the trinket.
+function readItemSlots(player: AnyRecord): number[] | undefined {
+  const slots: number[] = []
+  const stats = isRecord(player.stats) ? player.stats : {}
+  for (const source of [player, stats]) {
+    for (const [key, value] of Object.entries(source)) {
+      const match = /^item_?([0-5])$/i.exec(key)
+      if (match && toFiniteNumber(value) != null) slots[Number(match[1])] = toPositiveInteger(value) ?? 0
+    }
+  }
+  const items = Array.isArray(player.items) ? player.items : stats.items
+  if (Array.isArray(items)) {
+    items.forEach((item, index) => {
+      const slot = isRecord(item) ? Number(item.slot ?? index) : index
+      if (!Number.isInteger(slot) || slot < 0 || slot >= 6) return
+      const value = isRecord(item) ? item.itemID ?? item.itemId ?? item.id : item
+      if (toFiniteNumber(value) != null) slots[slot] = toPositiveInteger(value) ?? 0
+    })
+  }
+  return slots.length ? slots.filter(Boolean) : undefined
+}
+
 function collectIdentityCandidates(value: unknown, results = new Set<string>(), depth = 0, seen = new WeakSet<object>()): string[] {
   if (depth > MAX_RECURSION_DEPTH || value == null || (!isRecord(value) && !Array.isArray(value))) {
     return [...results]
@@ -537,7 +565,8 @@ async function resolveChampionIdFromName(championName: string): Promise<number |
 }
 
 function looksLikePlayerRecord(record: AnyRecord): boolean {
-  if (Array.isArray(record.allPlayers) || Array.isArray(record.teams) || Array.isArray(record.participants)) {
+  if (Array.isArray(record.allPlayers) || Array.isArray(record.teams) ||
+      Array.isArray(record.participants) || Array.isArray(record.players)) {
     return false
   }
 
@@ -805,6 +834,7 @@ function mergeSnapshot(update: SnapshotUpdate): void {
     champion: mergeChampion(currentSnapshot.champion, update.champion),
     stats: mergeStats(currentSnapshot.stats, update.stats),
     augments: mergeAugments(currentSnapshot.augments, update.augments),
+    itemIds: update.itemIds ?? currentSnapshot.itemIds,
     identityCandidates: [
       ...new Set([
         ...currentSnapshot.identityCandidates,
@@ -908,6 +938,7 @@ async function buildSnapshotUpdateFromPayload(params: {
 }): Promise<SnapshotUpdate> {
   const payloadRecord = isRecord(params.payload) ? params.payload : {}
   const activePlayer = isRecord(payloadRecord.activePlayer) ? payloadRecord.activePlayer : {}
+  const localPlayer = isRecord(payloadRecord.localPlayer) ? payloadRecord.localPlayer : null
   const championIdFromSession = getLikelyChampionIdFromGameflowSession(params.gameflowSession)
   const championIdFromStore = toPositiveInteger(store.get('lastSelectedChampionId'))
   const activeChampionId = extractChampionId(activePlayer)
@@ -925,7 +956,9 @@ async function buildSnapshotUpdateFromPayload(params: {
     ],
     championName: activeChampionName || currentSnapshot.champion.name || '',
   }
-  const selectedPlayer = selectPlayerRecord(params.payload, context) || activePlayer
+  const selectedPlayer = localPlayer && looksLikePlayerRecord(localPlayer)
+    ? localPlayer
+    : selectPlayerRecord(params.payload, context) || activePlayer
   const selectedChampionName = extractChampionName(selectedPlayer) || activeChampionName
   const championId =
     extractChampionId(selectedPlayer) ||
@@ -969,6 +1002,7 @@ async function buildSnapshotUpdateFromPayload(params: {
     champion,
     stats,
     augments: liveAugments,
+    itemIds: readItemSlots(selectedPlayer) ?? readItemSlots(localPlayer ?? activePlayer),
     identityCandidates: context.identityCandidates,
     sources: [params.source],
   }
@@ -1014,10 +1048,27 @@ async function fetchImageDataUrl(url: string): Promise<string | null> {
   }
 }
 
+async function getPosterItems(ids: number[]): Promise<PostGameSharePosterData['items']> {
+  if (!ids.length) return []
+  const locale = getDataLocale()
+  const catalog = await loadItems(locale).catch(() => [])
+  const byId = new Map(catalog.map(item => [Number(item.id), item]))
+  return ids.flatMap(id => {
+    const item = byId.get(id)
+    const name = getLocalizedAssetText(item?.name, locale)
+    if (!name) return []
+    // Only request known catalog icons. Never use URLs from a live game payload.
+    const url = getStringValue(item.iconUrl)
+    const iconUrl = /^https:\/\/cdn\.dtodo\.cn\/hextech\/item-icons\/[\w.-]+\.png$/.test(url) ? url : ''
+    return [{ id, name, iconUrl, imageDataUrl: null }]
+  })
+}
+
 async function hydratePosterImages(data: PostGameSharePosterData): Promise<PostGameSharePosterData> {
-  const [championImageDataUrl, augmentImageDataUrls] = await Promise.all([
+  const [championImageDataUrl, augmentImageDataUrls, itemImageDataUrls] = await Promise.all([
     fetchImageDataUrl(data.champion.imageUrl),
     Promise.all(data.augments.map((augment) => fetchImageDataUrl(augment.iconUrl))),
+    Promise.all(data.items.map(item => fetchImageDataUrl(item.iconUrl))),
   ])
 
   return {
@@ -1030,6 +1081,7 @@ async function hydratePosterImages(data: PostGameSharePosterData): Promise<PostG
       ...augment,
       imageDataUrl: augmentImageDataUrls[index] || null,
     })),
+    items: data.items.map((item, index) => ({ ...item, imageDataUrl: itemImageDataUrls[index] })),
   }
 }
 
@@ -1050,7 +1102,10 @@ function getPosterStatus(snapshot: PostGameShareSnapshot): PostGameSharePosterDa
 }
 
 async function buildPosterData(reason: string, hydrateImages: boolean): Promise<PostGameSharePosterData> {
-  const decoratedAugments = await decorateAugments(currentSnapshot.augments, currentSnapshot.champion.id)
+  const [decoratedAugments, items] = await Promise.all([
+    decorateAugments(currentSnapshot.augments, currentSnapshot.champion.id),
+    getPosterItems(currentSnapshot.itemIds),
+  ])
   currentSnapshot = {
     ...currentSnapshot,
     augments: decoratedAugments,
@@ -1070,6 +1125,7 @@ async function buildPosterData(reason: string, hydrateImages: boolean): Promise<
       imageDataUrl: null,
     },
     stats: currentSnapshot.stats,
+    items,
     augments: currentSnapshot.augments.map((augment) => ({
       ...augment,
       imageDataUrl: null,
@@ -1115,8 +1171,11 @@ export async function capturePostGameShareSnapshot(
         currentSummoner,
       })
       mergeSnapshot(update)
-    } else if (gameflowSession?.data) {
-      const championId = getLikelyChampionIdFromGameflowSession(gameflowSession.data)
+    } else {
+      // Live Client Data can close before the first end-of-game block arrives.
+      const identityCandidates = collectIdentityCandidates(currentSummoner)
+      if (identityCandidates.length) mergeSnapshot({ identityCandidates })
+      const championId = getLikelyChampionIdFromGameflowSession(gameflowSession?.data)
       if (championId) {
         mergeSnapshot({
           champion: await createChampion(championId, currentSnapshot.champion.name),
@@ -1141,6 +1200,7 @@ async function captureEndOfGameStats(lcuService: LCUService, reason: string): Pr
     '/lol-end-of-game/v1/gameclient-eog-stats-block',
   ]
 
+  let hasFinalStats = false
   for (const endpoint of endpoints) {
     const result = await lcuService.getReadOnlyJsonEndpoint(endpoint)
     if (!result || result.status < 200 || result.status >= 300 || !result.data) {
@@ -1151,11 +1211,16 @@ async function captureEndOfGameStats(lcuService: LCUService, reason: string): Pr
       payload: result.data,
       source: `eog:${endpoint}:${reason}`,
     })
-    mergeSnapshot(update)
-
-    if (hasAnyStats(update.stats || createEmptyStats())) {
+    if (hasFinalStats) {
+      // The secondary block can contain final equipment but older scores.
+      if (update.itemIds && update.champion?.id === currentSnapshot.champion.id) {
+        mergeSnapshot({ itemIds: update.itemIds, sources: update.sources })
+      }
       return
     }
+    mergeSnapshot(update)
+    hasFinalStats = hasAnyStats(update.stats || createEmptyStats())
+    if (hasFinalStats && update.itemIds) return
   }
 }
 
@@ -1311,6 +1376,7 @@ export async function createMockPostGameSharePosterData(): Promise<{
         killParticipation: 0.72 + Math.random() * 0.22,
       },
       augments,
+      itemIds: [3031, 3006, 3085, 3036, 3072, 3094],
       identityCandidates: [],
       sources: ['mock'],
       updatedAt: Date.now(),

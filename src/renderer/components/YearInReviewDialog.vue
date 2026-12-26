@@ -167,7 +167,7 @@ import type { YearInReview } from '../../shared/ipc-contract.ts'
 import { electronAPI } from '../native/electron-api.ts'
 import { trackAnalyticsEvent } from '../services/analytics.ts'
 import { availableKinds, loadReviewImages, reviewContent, type ReviewImages, type ReviewKind } from '../services/year-in-review.ts'
-import { POSTER_HEIGHT, POSTER_WIDTH, drawReview } from '../services/year-in-review-poster.ts'
+import { POSTER_HEIGHT, POSTER_WIDTH, drawReview, loadPosterFonts } from '../services/year-in-review-poster.ts'
 
 const { year } = defineProps<{ year: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -263,11 +263,7 @@ async function load() {
   failure.value = ''
   message.value = ''
   try {
-    // Canvas does not repaint itself after a font loads.
-    const fonts = Promise.all([
-      document.fonts.load('32px "Review Anton"').catch(() => undefined),
-      document.fonts.load('32px "Review Digits"', '0123456789:./%').catch(() => undefined),
-    ])
+    const fonts = loadPosterFonts()
     const present = (data: YearInReview, preview: boolean) => {
       const first = !review.value
       review.value = data
@@ -367,28 +363,8 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped src="../styles/review-dialog.css"></style>
 <style scoped>
-.review-dialog {
-  --accent: #e4e6ee;
-  --surface: #101938;
-  --color-primary: #1338ff;
-  --color-secondary: var(--surface);
-  --color-muted-foreground: #b5bbcf;
-  max-height: calc(100dvh - 20px);
-  overscroll-behavior: contain;
-  padding: 16px;
-  border-radius: 12px;
-  color: white;
-  color-scheme: dark;
-  background: linear-gradient(170deg, #0c1843, #02051a 24%, #050923);
-  border: 1px solid #344578;
-  box-shadow: 0 20px 64px #02030cd9;
-  -webkit-app-region: no-drag;
-}
-.review-dialog::backdrop { background: #02030cd9; }
-.review-dialog :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.review-dialog button:enabled { cursor: pointer; }
-.review-dialog :is(button, input):disabled { opacity: .55; }
 .stat-grid dd {
   margin-top: 3px;
   font: 26px/1.35 'Review Digits', 'Review Anton', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -403,17 +379,6 @@ onBeforeUnmount(() => {
 .fun-stats th:first-child { padding-left: 12px; }
 .fun-stats :is(th, td):last-child { padding-right: 12px; }
 .fun-stats td { white-space: nowrap; }
-header { min-height: 32px; }
-h2 { font-size: 17px; line-height: 1.2; font-weight: 900; -webkit-text-stroke: .35px; }
-header button {
-  padding: 7px;
-  border-radius: 4px;
-  color: #c9cbd9;
-  line-height: 16px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-header button:hover { background: var(--surface); color: white; }
 .review-tabs {
   display: grid;
   grid-auto-flow: column;
@@ -488,21 +453,6 @@ header button:hover { background: var(--surface); color: white; }
   0%, 20%, 100% { transform: translateY(-1px); }
   60% { transform: translateY(3px); }
 }
-.share-options { position: relative; min-height: 48px; color: #c8ccdb; }
-.share-options label { margin-left: auto; }
-.status:not(:empty) {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  max-width: 100%;
-  padding: 7px 12px;
-  color: white;
-  background: #060b19ed;
-  border-radius: 4px;
-  pointer-events: none;
-}
 .cover-style {
   display: flex;
   gap: 2px;
@@ -513,49 +463,8 @@ header button:hover { background: var(--surface); color: white; }
 .cover-style button { border-radius: 3px; padding: 4px 11px; font-weight: 600; }
 .cover-style button:hover { color: white; }
 .cover-style button[aria-pressed='true'] { background: #f1f3ff; color: #0b0e19; }
-.share-options input {
-  appearance: none;
-  width: 28px;
-  height: 16px;
-  padding: 2px;
-  border-radius: 9px;
-  cursor: pointer;
-  background: #404151;
-}
-.share-options input::before {
-  content: '';
-  display: block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: white;
-}
-.share-options input:checked { background: var(--color-primary); }
-.share-options input:checked::before { transform: translateX(12px); }
-.action {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 42px;
-  padding: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 5px;
-  color: white;
-  background: var(--surface);
-  border: 1px solid #2e4072;
-}
-.action.primary {
-  background: linear-gradient(105deg, var(--color-primary), #504cff);
-  font-weight: 800;
-  border-color: transparent;
-}
-.action:enabled:hover { filter: brightness(1.15); }
 @media (max-width: 420px) {
-  .review-dialog { padding: 12px; }
-  .action, .card-option { gap: 4px; font-size: 12px; }
-  h2 { font-size: 15px; }
+  .card-option { gap: 4px; font-size: 12px; }
   .details-toggle svg { display: none; }
 }
 </style>

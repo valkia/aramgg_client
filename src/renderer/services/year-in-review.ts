@@ -304,6 +304,14 @@ export interface ReviewImages {
   covers: Map<number, HTMLImageElement | null>
   augments: (HTMLImageElement | null)[]
   items: (HTMLImageElement | null)[]
+  avatar?: HTMLImageElement | null
+}
+
+export async function decodePosterIcon(image?: string | null) {
+  if (!image || !/^data:image\/(?:png|jpe?g|webp);base64,/i.test(image)) return null
+  const icon = new Image()
+  icon.src = image
+  return icon.decode().then(() => icon, () => null)
 }
 
 export function loadReviewImages(stats: YearInReviewStats, signal: AbortSignal, countingTeemo = false): Record<ReviewKind, Promise<ReviewImages>> {
@@ -314,12 +322,6 @@ export function loadReviewImages(stats: YearInReviewStats, signal: AbortSignal, 
     requests.set(champion.id, request)
     return [champion.id, await request] as const
   })))
-  const decode = async ({ image }: { image?: string }) => {
-    if (!image?.startsWith('data:image/png;base64,')) return null
-    const icon = new Image()
-    icon.src = image
-    return icon.decode().then(() => icon, () => null)
-  }
   const portraits = async (champions: ReviewChampion[]) => ({ covers: await covers(champions), augments: [], items: [] })
   const favorite = portraits([favoriteChampion])
   return {
@@ -331,8 +333,8 @@ export function loadReviewImages(stats: YearInReviewStats, signal: AbortSignal, 
     run: portraits(busiestDay ? [busiestDay.champion] : []),
     highlight: Promise.all([
       covers([{ id: highlight.championId, alias: highlight.alias }]),
-      Promise.all(visibleAugments(highlight).map(decode)),
-      Promise.all(highlight.items.map(decode)),
+      Promise.all(visibleAugments(highlight).map(asset => decodePosterIcon(asset.image))),
+      Promise.all(highlight.items.map(asset => decodePosterIcon(asset.image))),
     ]).then(([covers, augments, items]) => ({ covers, augments, items })),
   }
 }

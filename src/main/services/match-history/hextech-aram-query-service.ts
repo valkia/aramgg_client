@@ -14,6 +14,7 @@ import type LCUService from '../lcu/lcu-service.ts'
 import { getLocalMatchHistoryService, normalizeGame } from './local-match-history-service.ts'
 import { collectYearInReview, loadHighlightIcons } from './year-in-review.ts'
 import { matchAugment } from './historical-augments.ts'
+import { getLocalizedAssetText } from './asset-labels.ts'
 import { isHextechAramGame } from './statistics.ts'
 import { SgpMatchHistoryService } from './sgp-match-history-service.ts'
 import type { StoredMatchHistoryGame } from './types.ts'
@@ -210,19 +211,6 @@ function toParticipants(
       augments: participant.augments.map((id) => toAsset(id, matchAugment(labels, id))),
     }
   })
-}
-
-function getLocalizedAssetText(value: unknown, locale: string): string {
-  if (typeof value === 'string') return value.trim()
-  if (!isRecord(value)) return ''
-  const keys = [locale, locale.replace('-', '_'), locale.replace('-', '_').toLowerCase()]
-  for (const key of keys) {
-    const text = asString(value[key])
-    if (text) return text
-  }
-  // Legacy item wrappers repeat the selected dataset's text under fixed locale aliases.
-  const texts = Object.values(value).map(asString).filter(Boolean)
-  return texts.length && texts.every((text) => text === texts[0]) ? texts[0] : ''
 }
 
 export function normalizeHextechAramQuery(

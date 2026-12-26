@@ -503,7 +503,6 @@ import ChampionRankingsPanel from './ChampionRankingsPanel.vue'
 import MatchHistoryPanel from './MatchHistoryPanel.vue'
 import MainNavigation from './MainNavigation.vue'
 import FeedbackWidget from './FeedbackWidget.vue'
-import PostGameShareModal from './PostGameShareModal.vue'
 import {
     Select,
     SelectContent,
@@ -543,6 +542,7 @@ const testStatus = ref(null)
 const showRecapPreview = ref(false)
 let testStatusTimer = null
 const activeSection = ref('home')
+const PostGameShareModal = defineAsyncComponent(() => import('./PostGameShareModal.vue'))
 const YearInReviewDialog = defineAsyncComponent(() => import('./YearInReviewDialog.vue'))
 const reviewOpen = ref(false)
 const reviewYear = ref(getReviewYear())

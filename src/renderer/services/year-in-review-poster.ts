@@ -1,7 +1,18 @@
 import type { ReviewContent, ReviewImages } from './year-in-review.ts'
+import type { PostGameContent } from './post-game-poster.ts'
+
+type PosterContent = ReviewContent | PostGameContent
 
 export const POSTER_WIDTH = 1000
 export const POSTER_HEIGHT = 1360
+
+// A canvas won't repaint itself when a web font finishes loading.
+export function loadPosterFonts() {
+  return Promise.allSettled([
+    document.fonts.load('32px "Review Anton"'),
+    document.fonts.load('32px "Review Digits"', '0123456789:./%'),
+  ])
+}
 
 const white = '#f3f4f6'
 const margin = 46
@@ -62,7 +73,7 @@ function posterTools(ctx: CanvasRenderingContext2D) {
 
 type Tools = ReturnType<typeof posterTools>
 
-function masthead({ rect, text, measure }: Tools, card: ReviewContent) {
+function masthead({ rect, text, measure }: Tools, card: PosterContent, label: string) {
   rect(colors.paper, 0, 0, POSTER_WIDTH, top)
   const overview = card.kind === 'overview' || card.kind === 'extras'
   const event = overview ? card.mode : card.heading
@@ -73,7 +84,6 @@ function masthead({ rect, text, measure }: Tools, card: ReviewContent) {
   const titleWidth = Math.min(405, measure(card.category, 96, 900) * .83)
   text(card.category, margin - 3, 173, 96, white, titleWidth, 900)
   const available = inner - titleWidth - 36
-  const label = card.badge
   const split = label.indexOf('  ·  ')
   if (split > 0 && measure(label, 38) > available * 1.25) {
     text(label.slice(0, split), 954, 124, 35, colors.paper, available, 700, 'right')
@@ -113,7 +123,7 @@ function arena({ ctx, rect, ramp }: Tools, bottom: number) {
   ctx.restore()
 }
 
-function hero(tools: Tools, card: ReviewContent, images: ReviewImages | null, bottom: number) {
+function hero(tools: Tools, card: PosterContent, images: ReviewImages | null, bottom: number) {
   const { ctx, rect, ramp, text } = tools
   arena(tools, bottom)
   const pair = card.portraits.length === 2
@@ -129,7 +139,14 @@ function hero(tools: Tools, card: ReviewContent, images: ReviewImages | null, bo
   ctx.imageSmoothingQuality = 'high'
   card.portraits.forEach((id, i) => {
     const art = images?.covers.get(id)
-    if (!art) return
+    if (!art) {
+      if (card.kind === 'postGame') {
+        const avatar = images?.avatar
+        if (avatar) ctx.drawImage(avatar, 404, y + height / 2 - 96, 192, 192)
+        else text(card.champion, 500, y + height / 2 + 30, 89, white, inner - 60, 900, 'center')
+      }
+      return
+    }
     const slot = width / card.portraits.length
     const x = inset + slot * i
     ctx.save()
@@ -276,11 +293,7 @@ function wall(tools: Tools, card: ReviewContent, images: ReviewImages | null) {
   scoreStrip(tools, card)
 }
 
-function quote({ text, measure }: Tools, value: string, y: number) {
-  if (measure(value, 45) <= inner * 1.13) {
-    text(value, margin, y, 45)
-    return
-  }
+function splitLines(value: string) {
   const chars = Array.from(value)
   const mid = Math.ceil(chars.length / 2)
   let split = mid
@@ -288,8 +301,17 @@ function quote({ text, measure }: Tools, value: string, y: number) {
     const at = [mid - i, mid + i].find(pos => /[，。！？、…：\s]/.test(chars[pos - 1]))
     if (at) { split = at; break }
   }
-  text(chars.slice(0, split).join('').trim(), margin, y - 26, 41)
-  text(chars.slice(split).join('').trim(), margin, y + 27, 41)
+  return [chars.slice(0, split).join('').trim(), chars.slice(split).join('').trim()]
+}
+
+function quote({ text, measure }: Tools, value: string, y: number) {
+  if (measure(value, 45) <= inner * 1.13) {
+    text(value, margin, y, 45)
+    return
+  }
+  const [first, second] = splitLines(value)
+  text(first, margin, y - 26, 41)
+  text(second, margin, y + 27, 41)
 }
 
 function profile(tools: Tools, card: ReviewContent, images: ReviewImages | null) {
@@ -305,28 +327,57 @@ function profile(tools: Tools, card: ReviewContent, images: ReviewImages | null)
   scoreStrip(tools, card)
 }
 
-function highlight(tools: Tools, card: ReviewContent, images: ReviewImages | null) {
-  const { ctx, text, rule } = tools
-  hero(tools, card, images, 568)
-  text(card.title.replaceAll(' ', ''), 40, 808, 202, white, 920, 400)
-  quote(tools, card.line, 891)
-  rule(963)
+function highlight(tools: Tools, card: PosterContent, images: ReviewImages | null) {
+  const { ctx, text, rule, measure } = tools
+  const match = card.kind === 'postGame'
+  const bothRows = match && card.augments.length > 0 && card.items.length > 0
+  // Keep the match metrics anchored above the footer. Give unused rows back to the splash.
+  let divider = 963
+  if (match) {
+    if (bothRows) divider = 864
+    else if (card.augments.length) divider = 948
+    else if (card.items.length) divider = 1000
+    else divider = 1116
+  }
+  const scoreY = match ? divider - (card.line ? 140 : 54) : 808
+  hero(tools, card, images, scoreY - (bothRows ? 208 : 240))
+  text(card.title.replaceAll(' ', ''), 40, scoreY, bothRows ? 180 : 202, white, 920, 400)
+  if (card.line) quote(tools, card.line, scoreY + 83)
+  rule(divider)
   const icons = (labels: string[], assets: (HTMLImageElement | null)[], y: number, augments: boolean) => {
     if (!labels.length) {
-      text(augments ? card.emptyAugments : card.emptyItems, 500, y + 12, 35, colors.paper, inner, 600, 'center')
+      if (!match) text(augments ? card.emptyAugments : card.emptyItems, 500, y + 12, 35, colors.paper, inner, 600, 'center')
       return
     }
     const step = Math.min(inner / labels.length, augments ? 232 : 134)
-    const size = augments ? 93 : 96
+    const size = augments ? 93 : match ? 84 : 96
     labels.forEach((label, i) => {
       const x = 500 + (i - (labels.length - 1) / 2) * step
       const icon = assets[i]
-      if (icon) ctx.drawImage(icon, x - size / 2, y - size / 2, size, size)
-      if (augments || !icon) text(label, x, icon ? y + 86 : y + 11, 31, white, step - 10, 700, 'center')
+      if (icon) {
+        ctx.drawImage(icon, x - size / 2, y - size / 2, size, size)
+        if (!augments) return
+      }
+      const baseline = icon ? y + 86 : y + 11
+      if (match && measure(label, 31) > (step - 10) * 1.4) {
+        const [first, second] = splitLines(label)
+        text(first, x, baseline - 15, 26, white, step - 10, 700, 'center')
+        text(second, x, baseline + 10, 26, white, step - 10, 700, 'center')
+      } else {
+        text(label, x, baseline, 31, white, step - 10, 700, 'center')
+      }
     })
   }
-  icons(card.augments, images?.augments || [], 1042, true)
-  icons(card.items, images?.items || [], 1210, false)
+  icons(card.augments, images?.augments || [], match ? divider + 72 : 1042, true)
+  icons(card.items, images?.items || [], match ? 1098 : 1210, false)
+  if (match) {
+    const step = inner / card.metrics.length
+    card.metrics.forEach(([label, value], i) => {
+      const x = margin + (i + .5) * step
+      text(value, x, 1225, 60, white, step - 20, 400, 'center')
+      text(label, x, 1264, 30, colors.label, step - 12, 700, 'center')
+    })
+  }
 }
 
 function late(tools: Tools, card: ReviewContent, images: ReviewImages | null) {
@@ -355,13 +406,18 @@ function run(tools: Tools, card: ReviewContent, images: ReviewImages | null) {
   })
 }
 
-export function drawReview(canvas: HTMLCanvasElement, card: ReviewContent, images: ReviewImages | null) {
+export function drawReview(canvas: HTMLCanvasElement, card: PosterContent, images: ReviewImages | null) {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas unavailable')
   ctx.reset()
   const tools = posterTools(ctx)
-  const draw = { overview: card.cover.style === 'wall' ? wall : report, persona: profile, highlight, duo: profile, late, extras: report, run }
-  draw[card.kind](tools, card, images)
-  masthead(tools, card)
+  if (card.kind === 'postGame') {
+    highlight(tools, card, images)
+  } else {
+    const draw = { overview: card.cover.style === 'wall' ? wall : report, persona: profile, highlight, duo: profile, late, extras: report, run }
+    draw[card.kind](tools, card, images)
+  }
+  const nameInFrame = card.kind === 'postGame' && !images?.avatar && !images?.covers.get(card.portraits[0])
+  masthead(tools, card, nameInFrame ? card.name : card.badge)
   signature(tools)
 }

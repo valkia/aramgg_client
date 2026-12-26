@@ -1,0 +1,95 @@
+.review-dialog {
+  --accent: #e4e6ee;
+  --surface: #101938;
+  --color-primary: #1338ff;
+  --color-secondary: var(--surface);
+  --color-muted-foreground: #b5bbcf;
+  max-height: calc(100dvh - 20px);
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-radius: 12px;
+  color: white;
+  color-scheme: dark;
+  background: linear-gradient(170deg, #0c1843, #02051a 24%, #050923);
+  border: 1px solid #344578;
+  box-shadow: 0 20px 64px #02030cd9;
+  -webkit-app-region: no-drag;
+}
+.review-dialog::backdrop { background: #02030cd9; }
+.review-dialog :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.review-dialog button:enabled { cursor: pointer; }
+.review-dialog :is(button, input):disabled { opacity: .55; }
+
+header { min-height: 32px; }
+h2 { font-size: 17px; line-height: 1.2; font-weight: 900; -webkit-text-stroke: .35px; }
+header button {
+  padding: 7px;
+  border-radius: 4px;
+  color: #c9cbd9;
+  line-height: 16px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+header button:hover { background: var(--surface); color: white; }
+
+.share-options { position: relative; min-height: 48px; color: #c8ccdb; }
+.share-options label { margin-left: auto; }
+.status:not(:empty) {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
+  padding: 7px 12px;
+  color: white;
+  background: #060b19ed;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.share-options input {
+  appearance: none;
+  width: 28px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 9px;
+  cursor: pointer;
+  background: #404151;
+}
+.share-options input::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+}
+.share-options input:checked { background: var(--color-primary); }
+.share-options input:checked::before { transform: translateX(12px); }
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 5px;
+  color: white;
+  background: var(--surface);
+  border: 1px solid #2e4072;
+}
+.action.primary {
+  background: linear-gradient(105deg, var(--color-primary), #504cff);
+  font-weight: 800;
+  border-color: transparent;
+}
+.action:enabled:hover { filter: brightness(1.15); }
+
+@media (max-width: 420px) {
+  .review-dialog { padding: 12px; }
+  .action { gap: 4px; font-size: 12px; }
+  h2 { font-size: 15px; }
+}

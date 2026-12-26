@@ -1,25 +1,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
-import type { LooseRecord, Unsubscribe } from '../../shared/ipc-contract.ts'
+import type { Unsubscribe } from '../../shared/ipc-contract.ts'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
 import { trackAnalyticsEvent } from '../services/analytics.ts'
+import type { PostGamePoster } from '../services/post-game-poster.ts'
 import { useI18n } from 'vue-i18n'
 
 interface StatusMessage {
   type: string
   message: string
-}
-
-interface PostGamePoster extends LooseRecord {
-  status?: string
-  result?: string
-  stats?: {
-    kills?: unknown
-    deaths?: unknown
-    assists?: unknown
-    [key: string]: unknown
-  }
-  champion?: { id?: string | number; [key: string]: unknown }
-  augments?: unknown[]
 }
 
 interface PosterRequestOptions {
@@ -34,7 +22,7 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function hasPostGameStats(poster: PostGamePoster | null): boolean {
+export function hasPostGameStats(poster: PostGamePoster | null): boolean {
   const stats = poster?.stats
   if (!stats) return false
 
