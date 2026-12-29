@@ -1,14 +1,15 @@
 <h1 align="center">ARAMGG 助手 · 海克斯大乱斗</h1>
 
 <p align="center">
-  <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+  <strong>简体中文</strong> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.en.md">English</a> · <a href="./README.ko.md">한국어</a>
 </p>
 
 <p align="center">
   <a href="https://github.com/valkia/aramgg_client/releases/latest"><img src="https://img.shields.io/github/v/release/valkia/aramgg_client?style=flat-square&color=c8a96a&label=release" alt="最新版本" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20x64-111923?style=flat-square&logo=windows11&logoColor=f4ecdc" alt="Windows x64" />
   <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20silicon-111923?style=flat-square&logo=apple&logoColor=f4ecdc" alt="macOS 14 及以上，Apple 芯片" />
-  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW%20%7C%20ko--KR-c29c6d?style=flat-square" alt="支持简体中文、英文、繁体中文和韩文" />
+  <img src="https://img.shields.io/badge/UI-zh--CN%20%7C%20en--US%20%7C%20zh--TW%20%7C%20ko--KR%20%7C%20zh--MY-c29c6d?style=flat-square" alt="支持简体中文、英文、繁体中文、韩文和简体中文（马来西亚）" />
+  <a href="#star-趋势"><img src="https://img.shields.io/github/stars/valkia/aramgg_client?style=flat-square&logo=github&color=c8a96a&label=Stars" alt="GitHub Star 数量，点击查看趋势" /></a>
 </p>
 
 <p align="center">
@@ -23,6 +24,8 @@
   <a href="https://aramgg.com/zh-CN/api"><strong>ARAMGG 数据 API 平台</strong></a>
   ·
   <a href="https://data.dtodo.cn/developer.html?locale=zh-CN">申请 API Key</a>
+  ·
+  <a href="#支持项目">❤️ 支持项目</a>
 </p>
 
 英雄榜、海克斯统计和出装数据由 **ARAMGG Data API** 提供。查数据和本地识别海克斯都**无需 API Key**。如果想按本局阵容和装备获取建议，可以开启实时对局决策。
@@ -53,6 +56,44 @@ Mac 版由 **ironieser** 贡献，采用临时签名，尚未通过 Apple 公证
 
 「设置」里可以分别开关顶部浮窗和右侧列表。开启「默认配置当前英雄装备」后，助手会把推荐出装写入游戏商店的推荐装备页。
 
+## 海克斯大乱斗年终总结
+
+登录英雄联盟客户端，打开 **主页 → 年度海克斯鉴定**。「汇总」里能看到这一年打了多少把、胜率如何、最常玩谁。切换到「战绩墙」，每一格就是一场对局的胜负。
+
+那把 32 杀的金克丝选了哪些海克斯、出了什么装备？翻到「高光」就能看到。想知道这一年发了多少个问号、雪球砸中了多少次、花了多久等复活，就看「趣味」。
+
+<p align="center">
+  <img src="./docs/assets/year-in-review/zh-CN-overview.png" width="32%" alt="年度汇总，353 场对局，胜率 57.2%，最常玩阿狸" />
+  <img src="./docs/assets/year-in-review/zh-CN-highlight.png" width="32%" alt="高光对局，金克丝打出 32/7/24，卡片列出当局海克斯和装备" />
+  <img src="./docs/assets/year-in-review/zh-CN-extras.png" width="32%" alt="趣味报告，全年发了 230 个问号，雪球命中 2,590 次，等复活用了 20 小时 6 分" />
+  <br />
+  <sub>截图使用示例战绩。年终总结只统计本机和游戏客户端可查的已完成对局，不含重开。</sub>
+</p>
+
+海报默认隐藏昵称。选好卡片后，可以直接复制海报、保存图片或复制分享文案。
+
+## Star 趋势
+
+<p align="center">
+  <a href="https://www.star-history.com/?repos=valkia%2Faramgg_client&type=date&legend=top-left">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&theme=dark&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" />
+      <img src="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" alt="aramgg_client Star 趋势图" width="900" />
+    </picture>
+  </a>
+</p>
+
+## 支持项目
+
+如果 ARAMGG 对你有帮助，欢迎在 GitHub 上给项目点个 Star，也可以通过微信或支付宝支持后续开发与维护。
+
+<p align="center">
+  <img src="./docs/assets/support/wechat.jpg" alt="微信赞赏码" width="220" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./docs/assets/support/alipay.jpg" alt="支付宝收款码" width="220" />
+</p>
+
 ## 胜率和推荐数据从哪里来？
 
 | 你看到的数据 | 来源 |
@@ -64,7 +105,7 @@ Mac 版由 **ironieser** 贡献，采用临时签名，尚未通过 Apple 公证
 
 **为什么排第一的海克斯，胜率可能低于第二名？** 默认排名和胜率来自不同样本。同一个海克斯可能已有国服排名，但在 ARAMGG 收集的对局里还没达到展示胜率的最低场次，这时会显示「场次不足」。
 
-助手优先使用内置或已缓存的数据，在后台下载并校验更新。可在「设置 → 数据版本」核对当前版本。简体中文、繁体中文、英文和韩文的界面与数据一起切换。首次启动时，系统首选语言为韩语的用户默认使用 한국어，已有语言偏好保持不变。
+助手优先使用内置或已缓存的数据，在后台下载并校验更新。可在「设置 → 数据版本」核对当前版本。切换语言时，界面和数据一起更新，支持简体中文、繁体中文、英文、韩文和简体中文（马来西亚）。首次启动时，系统首选语言为韩语的用户默认使用 한국어，已有语言偏好保持不变。
 
 游戏标题识别优先跟随 LCU 返回的语言，无法获取时使用助手当前语言。韩文使用内置的 [Korean PP-OCRv5](./resources/paddleocr/rec-ko/README.md)，三卡和四卡均按原位置识别。韩语界面仍使用相同来源的统计数据，数据来源与区服以界面标注为准。
 
@@ -98,7 +139,7 @@ npm run prepare:client-data
 npm run dev
 ```
 
-`prepare:client-data` 下载并校验四种客户端语言的数据。首次发布韩语支持前，先在数据服务上提供 `/api/client/v1/config?locale=ko-KR` 和对应数据分片，再打包客户端。提交前运行以下检查。
+`prepare:client-data` 下载并校验五种语言设置对应的客户端数据。提交前运行以下检查。
 
 ```bash
 npm run test:unit
@@ -119,7 +160,7 @@ npm run build
 <details>
 <summary><strong>维护者发布与质量检查</strong></summary>
 
-[发布工作流](./.github/workflows/release-windows.yml) 在 Windows 和 Apple 芯片 Mac 上运行 lint、类型检查和单元测试，再打包并验证四种语言的数据及应用启动。Mac 还会运行 OCR 样本检查。只有官方 Windows 构建会注入生产战绩上传配置。
+[发布工作流](./.github/workflows/release-windows.yml) 在 Windows 和 Apple 芯片 Mac 上运行 lint、类型检查和单元测试，再打包并验证五套语言数据及应用启动。Mac 还会运行 OCR 样本检查。只有官方 Windows 构建会注入生产战绩上传配置。
 
 根据版本变更选择 `npm run release:patch`、`npm run release:minor` 或 `npm run release:major` 创建版本提交和附注标签，再运行 `npm run release:push`。工作流验证通过后会将这次 GitHub Release 标记为 Latest。
 
@@ -130,34 +171,6 @@ npx -p npm@10 npm ci --ignore-scripts
 ```
 
 向线上客户端推广新版本时，更新远端 `/api/client/v1/config` 中的 `client.latestVersion`、`client.downloadUrl` 和更新日志。仅发布到 GitHub 时不修改此配置。Windows 发版全程保留 `client.autoUpdateEnabled: true` 和原更新目录，按[更新验收清单](docs/ELECTRON_APP_UPDATE_STRATEGY.md#测试清单)验证旧版升级。Mac 继续手动更新。
-
-</details>
-
-<details>
-<summary><strong>Star 趋势</strong></summary>
-
-<p align="center">
-  <a href="https://www.star-history.com/?repos=valkia%2Faramgg_client&type=date&legend=top-left">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&theme=dark&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" />
-      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" />
-      <img src="https://api.star-history.com/chart?repos=valkia/aramgg_client&type=date&legend=top-left&sealed_token=4WUaLyfHuhwVpa6CaVWxo9JwrU2ORlLI9dAYuWiPKDmieAkfPBMEhZVkaRE_Uh1S09rcn68ut9p3OTdv9g44qUeyk6rhtzkLF2KZ2_fbpLsIYVIxlwgpXj4aGR84y6dlAebI8UBtjKZlyxHepOvNbgHdzcQZqUinKSJCfAOSVoRjwL1xngr9YyeBPBBN" alt="aramgg_client Star 趋势图" width="900" />
-    </picture>
-  </a>
-</p>
-
-</details>
-
-<details>
-<summary><strong>支持项目</strong></summary>
-
-如果这个项目对你有帮助，欢迎支持后续开发与维护。
-
-<p align="center">
-  <img src="./docs/assets/support/wechat.jpg" alt="微信赞赏码" width="220" />
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="./docs/assets/support/alipay.jpg" alt="支付宝收款码" width="220" />
-</p>
 
 </details>
 
