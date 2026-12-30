@@ -3,6 +3,7 @@ import { TEEMO_ID, type ReviewCounterKey } from '../../../shared/ipc-contract.ts
 import logger from '../../modules/logger.ts'
 import type LCUService from '../lcu/lcu-service.ts'
 import { logMatchHistoryDev } from './dev-diagnostics.ts'
+import { inferDestinyItem } from './destiny-item.ts'
 
 export const HEXTECH_ARAM_QUEUE_ID = 2400
 export const HEXTECH_ARAM_QUEUE_TAG = `q_${HEXTECH_ARAM_QUEUE_ID}`
@@ -86,6 +87,7 @@ function compactParticipant(value: unknown): AnyRecord | null {
     return null
   }
 
+  const first = isRecord(value.challenges) ? inferDestinyItem(value, value.challenges.legendaryItemUsed) : undefined
   return {
     participantId: value.participantId,
     puuid: value.puuid,
@@ -128,6 +130,7 @@ function compactParticipant(value: unknown): AnyRecord | null {
     playerAugment4: value.playerAugment4,
     playerAugment5: value.playerAugment5,
     playerAugment6: value.playerAugment6,
+    ...(first !== undefined && { firstLegendaryCandidateId: first }),
   }
 }
 

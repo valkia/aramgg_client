@@ -45,6 +45,18 @@ async function records(): Promise<LocalMatchHistoryData> {
 }
 
 describe('战绩跟随本机游戏补丁', () => {
+  it('重读时缺失的推测首件不覆盖有效值，装备更正后不继承旧推断', async () => {
+    const { pages, service } = setup()
+    const original = game(1, '16.24')
+    const player = { ...original.participants[0], playerAugment1: 3081, item0: 3031 }
+    for (const participant of [{ ...player, firstLegendaryCandidateId: 3031 }, player, { ...player, item0: 3085 }]) {
+      pages.mockResolvedValueOnce([{ ...original, participants: [participant] }])
+      await service.runBackgroundBatch()
+      const stored = (await records()).games['HN10:1'].participants[0]
+      expect(stored.firstLegendaryCandidateId).toBe(participant.item0 === 3031 ? 3031 : undefined)
+    }
+  })
+
   it('每轮只读一次 LCU，同版热修复可上传，换版和重启都不会重新加入旧局', async () => {
     const { read, pages, service } = setup()
     pages.mockResolvedValueOnce([game(1, '16.23.1'), game(2, '16.24.800.2'), game(3, '16.240.1')])

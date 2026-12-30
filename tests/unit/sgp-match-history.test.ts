@@ -2,6 +2,7 @@ import axios from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LCUService } from '../../src/main/services/lcu/lcu-service.ts'
 import { normalizeGame } from '../../src/main/services/match-history/local-match-history-service.ts'
+import { toMatchHistoryUploadGame } from '../../src/main/services/match-history/upload-outbox.ts'
 import {
   HEXTECH_ARAM_QUEUE_TAG,
   SgpMatchHistoryService,
@@ -36,6 +37,32 @@ afterEach(() => {
 })
 
 describe('SGP match-history collection', () => {
+  it.each(['HN10', 'EUW1'])('只从 %s 已选命运之武器的有效首项推断，不上传原始挑战信息', async (platformId) => {
+    const player = { championId: 222, playerAugment1: 3081, item0: 3085, item1: 3031 }
+    const participants = [
+      { challenges: { legendaryItemUsed: [3031, 3085] } },
+      { item0: 3042, challenges: { legendaryItemUsed: [3004, 3042, 3031] } },
+      { challenges: { legendaryItemUsed: [3031, 3085, 3031] } },
+      { challenges: { legendaryItemUsed: [3153, 3031] } },
+      { item0: 3006, challenges: { legendaryItemUsed: [3006, 3031] } },
+      { playerAugment1: 1111, playerAugment5: 3081, challenges: { legendaryItemUsed: [3031] } },
+      { challenges: { legendaryItemUsed: [] } },
+      { challenges: { legendaryItemUsed: ['3031'] } },
+      { item0: 3042, challenges: { legendaryItemUsed: [3042] } },
+      {},
+    ].map((overrides, i) => ({ ...player, ...overrides, participantId: i + 1 }))
+    vi.mocked(axios.get).mockResolvedValue({ data: { games: [{ json: {
+      gameId: 101, platformId, gameMode: 'KIWI', mapId: 12, queueId: 2400, participants,
+    } }] } })
+    const [game] = await new SgpMatchHistoryService(createLcuService()).getHextechAramSummaries(puuid, platformId, 0, 1)
+    expect(axios.get).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(game)).not.toMatch(/legendaryItemUsed|challenges/)
+    const uploaded = toMatchHistoryUploadGame(normalizeGame(game, platformId, 1)!)
+    expect(uploaded.participants[0]).toMatchObject({ firstLegendaryCandidateId: 3031, items: [3085, 3031] })
+    expect(uploaded.participants[1].firstLegendaryCandidateId).toBe(3004)
+    for (const p of uploaded.participants.slice(2)) expect(p).not.toHaveProperty('firstLegendaryCandidateId')
+  })
+
   it('uses the built-in Tencent origin and reads a bounded q_2400 summary batch', async () => {
     vi.mocked(axios.get).mockResolvedValue({
       data: {

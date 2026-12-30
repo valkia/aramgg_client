@@ -1,5 +1,7 @@
 # 海克斯大乱斗战绩上传接口定义
 
+参赛者可选字段 `firstLegendaryCandidateId` 表示命运之武器的推测首件。国服和海外服都只看 SGP SUMMARY 的 `challenges.legendaryItemUsed` 原首项。只对前四个强化位有 3081、首项有效且没有重复、终局仍保留该成装或进化形态的记录发送基础装备 ID。其他情况省略该字段。原数组和原始 challenges 不落盘、不上传。接收端需先支持此字段，批次版本保持不变。
+
 ## 文件
 
 - OpenAPI 3.1：[`api/match-history-upload.openapi.yaml`](./api/match-history-upload.openapi.yaml)

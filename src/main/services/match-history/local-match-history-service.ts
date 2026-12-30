@@ -22,6 +22,7 @@ import {
   logMatchHistoryDev,
 } from './dev-diagnostics.ts'
 import { buildLocalMatchHistorySummary, isHextechAramGame } from './statistics.ts'
+import { validDestinyItem } from './destiny-item.ts'
 import { compactLocalMatchHistoryData } from './storage/retention.ts'
 import {
   SGP_MATCH_HISTORY_MAX_PAGE_SIZE,
@@ -235,6 +236,8 @@ export function normalizeGame(gamePayload: unknown, fallbackPlatformId: string, 
       assists: asNonNegativeInteger(stats.assists),
       items: itemIds,
       augments: augmentIds,
+      ...(augmentIds.slice(0, 4).includes(3081) && validDestinyItem(stats.firstLegendaryCandidateId, itemIds)
+        && { firstLegendaryCandidateId: stats.firstLegendaryCandidateId }),
     })
   }
 
@@ -947,6 +950,18 @@ export class LocalMatchHistoryService {
     discoverParticipants: boolean,
     targetGamePatch: string | null,
   ): void {
+    // 重读同一局时，摘要偶尔缺少 challenges。仅在参赛者与终局装备、强化一致时保留已有推断。
+    const previous = data.games[game.gameKey]
+    if (previous && previous.gameVersion === game.gameVersion) {
+      for (const player of game.participants) {
+        if (player.firstLegendaryCandidateId || !player.augments.slice(0, 4).includes(3081)) continue
+        const old = previous.participants.find(p => p.participantId === player.participantId)
+        if (old?.firstLegendaryCandidateId && old.championId === player.championId && old.puuid === player.puuid
+          && old.items.join() === player.items.join() && old.augments.join() === player.augments.join()) {
+          player.firstLegendaryCandidateId = old.firstLegendaryCandidateId
+        }
+      }
+    }
     data.games[game.gameKey] = game
     if (targetGamePatch && game.platformId === data.activePlatformId
       && matchHistoryGamePatch(game.gameVersion) === targetGamePatch) {

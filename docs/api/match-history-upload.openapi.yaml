@@ -314,6 +314,10 @@ components:
           items:
             type: integer
             minimum: 1
+        firstLegendaryCandidateId:
+          type: integer
+          minimum: 1
+          description: 命运之武器推测首件的基础装备 ID，仅在前四个强化有 3081 且终局仍保留该路线时提供。
         augments:
           type: array
           maxItems: 6

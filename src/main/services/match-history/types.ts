@@ -38,6 +38,7 @@ export interface StoredMatchHistoryParticipant {
   assists: number
   items: number[]
   augments: number[]
+  firstLegendaryCandidateId?: number
 }
 
 export interface StoredMatchHistoryGame {
