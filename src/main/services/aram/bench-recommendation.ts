@@ -2,6 +2,7 @@ import type {
   AramBenchRecommendation,
   AramRecommendationCandidate,
   AramRecommendationDecisionReason,
+  AramRoleFit,
   GameflowPhase,
 } from '../../../shared/ipc-contract.ts'
 
@@ -20,6 +21,7 @@ interface RecommendationSnapshot {
 }
 
 interface ChampionStats {
+  roles?: string[]
   nameCN?: string
   name?: string
   alias?: string
@@ -36,6 +38,9 @@ const INACTIVE_STATUS = 'inactive'
 const NO_CURRENT_STATUS = 'no-current-champion'
 const NO_BENCH_STATUS = 'no-bench'
 const NO_CANDIDATES_STATUS = 'no-candidates'
+const CLOSE_SCORE_GAP = 0.015
+const ROLE_FITS: AramRoleFit[] = ['tank', 'marksman', 'mage']
+const KNOWN_ROLES = new Set([...ROLE_FITS, 'assassin', 'fighter', 'support'])
 const CANDIDATE_SOURCE_LABELS: Record<CandidateSource, string> = {
   current: '当前',
   subset: '候选卡',
@@ -200,6 +205,32 @@ function buildCandidate(
       ...(stats?.iconUrl ? ['iconUrl'] : []),
     ],
     reasons,
+  }
+}
+
+// Evaluate the same four teammates for every personal option, including keeping the current pick.
+function applyTeamFit(
+  candidates: Map<number, AramRecommendationCandidate>,
+  teammateIds: number[],
+  stats: ChampionStatsById,
+) {
+  if (teammateIds.length !== 4) return
+  const covered = new Set<string>()
+  for (const id of teammateIds) {
+    const roles = getChampionStats(stats, id)?.roles
+    if (!Array.isArray(roles) || !roles.length || !roles.every(role => KNOWN_ROLES.has(role))) return
+    roles.forEach(role => covered.add(role))
+  }
+
+  for (const candidate of candidates.values()) {
+    if (teammateIds.includes(candidate.championId) || candidate.winRate == null) continue
+    const roles = getChampionStats(stats, candidate.championId)?.roles
+    if (!Array.isArray(roles)) continue
+    // Only reward the primary role. A secondary tag can cover a gap but never stacks a bonus.
+    const fit = ROLE_FITS.find(role => role === roles[0] && !covered.has(role))
+    if (!fit) continue
+    candidate.roleFit = fit
+    candidate.score = clamp01(candidate.score + CLOSE_SCORE_GAP)
   }
 }
 
@@ -401,6 +432,9 @@ export function getAramBenchRecommendation(
     }
   })
 
+  if ((currentChampionId || subsetChampionIds.length) && !teammateChampionIds.includes(currentChampionId ?? 0)) {
+    applyTeamFit(candidatesById, teammateChampionIds, championStatsById)
+  }
   const candidates = sortCandidates([...candidatesById.values()])
   const currentChampion = currentChampionId ? candidatesById.get(currentChampionId) || null : null
   const recommendedChampion = !currentChampion && subsetChampionIds.length
@@ -433,7 +467,7 @@ export function getAramBenchRecommendation(
   if (noAlternativeCandidates) {
     decisionReason = 'no-alternatives'
     reasons.push('没有其他可用候选，建议保留当前英雄')
-  } else if (!recommendedChampion || recommendedChampion.championId === currentChampion.championId || deltaScore < 0.015) {
+  } else if (!recommendedChampion || recommendedChampion.championId === currentChampion.championId || deltaScore < CLOSE_SCORE_GAP) {
     decisionReason = !recommendedChampion || recommendedChampion.championId === currentChampion.championId
       ? 'current-best'
       : 'small-difference'

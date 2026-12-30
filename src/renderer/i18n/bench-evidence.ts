@@ -1,6 +1,8 @@
 export const benchEvidenceMessages = {
   'zh-CN': {
     sourceSubset: '候选卡',
+    roleFit: { tank: '补坦克', marksman: '补射手', mage: '补法师' },
+    roleFitNote: '四名队友的职业标签都不含该职业时，主职业能补位的英雄可在评分接近时优先。实际打法取决于出装。',
     tier: '梯队 {value}',
     missingFields: '缺失或无效：{fields}',
     fieldSeparator: '、',
@@ -27,6 +29,8 @@ export const benchEvidenceMessages = {
   },
   'en-US': {
     sourceSubset: 'Offered card',
+    roleFit: { tank: 'Adds tank', marksman: 'Adds marksman', mage: 'Adds mage' },
+    roleFitNote: 'A champion can edge ahead in close rankings if their primary role is missing from all four teammates’ tags. Actual roles depend on builds.',
     tier: 'Tier {value}',
     missingFields: 'Missing or invalid: {fields}',
     fieldSeparator: ', ',
@@ -53,6 +57,8 @@ export const benchEvidenceMessages = {
   },
   'ko-KR': {
     sourceSubset: '제시된 카드',
+    roleFit: { tank: '탱커 보완', marksman: '원딜 보완', mage: '마법사 보완' },
+    roleFitNote: '점수가 비슷할 때는 네 팀원의 역할 태그에 없는 역할을 주로 맡는 챔피언을 우선합니다. 실제 역할은 빌드에 따라 달라질 수 있습니다.',
     tier: '{value}티어',
     missingFields: '누락되거나 유효하지 않은 값 · {fields}',
     fieldSeparator: ', ',
@@ -83,6 +89,8 @@ export const benchEvidenceMessages = {
   },
   'zh-TW': {
     sourceSubset: '候選卡',
+    roleFit: { tank: '補坦克', marksman: '補射手', mage: '補法師' },
+    roleFitNote: '四名隊友的職業標籤都不含該職業時，主職業能補位的英雄可在評分接近時優先。實際打法取決於出裝。',
     tier: '梯隊 {value}',
     missingFields: '缺失或無效：{fields}',
     fieldSeparator: '、',

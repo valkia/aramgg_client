@@ -44,6 +44,22 @@ function render(data: AramBenchRecommendation | null, locale = 'zh-CN') {
 
 describe('ARAM recommendation panel', () => {
   it.each([
+    ['zh-CN', '补坦克'], ['zh-TW', '補坦克'], ['zh-MY', '补坦克'], ['ko-KR', '탱커 보완'], ['en-US', 'Adds tank'],
+  ])('shows role fit for a personal card without treating teammates as swaps in %s', (locale, label) => {
+    const view = render(recommendation({
+      selfChampionId: null, subsetChampionIds: [99, 12], benchChampions: [],
+      myTeam: [22, 63, 103, 67].map((championId, i) => ({ championId, cellId: i + 2 })),
+    }, {
+      99: { winRate: 0.51, roles: ['mage'] }, 12: { winRate: 0.5, roles: ['tank'] },
+      22: { roles: ['marksman'] }, 63: { roles: ['mage'] }, 103: { roles: ['mage'] }, 67: { roles: ['marksman'] },
+    }), locale)
+    expect(view.get('.candidate-row.recommended').text()).toContain(label)
+    expect(view.findAll('.candidate-row')).toHaveLength(6)
+    expect(view.text()).not.toContain('bench.')
+    expect(lcuWrite).not.toHaveBeenCalled()
+  })
+
+  it.each([
     ['zh-CN', '候选卡', '候选卡中的 Lux 综合排序最高'],
     ['en-US', 'Offered card', 'Lux among your offered cards ranks highest'],
     ['zh-TW', '候選卡', '候選卡中的 Lux 綜合排序最高'],

@@ -79,6 +79,7 @@
                                 <div>{{ t('bench.winRate', { value: formatPercent(candidate.winRate) }) }}</div>
                                 <div>{{ t('bench.pickRate', { value: formatPercent(candidate.pickRate) }) }}</div>
                                 <div>{{ t('bench.tier', { value: formatTier(candidate.tier) }) }}</div>
+                                <div v-if="candidate.roleFit">{{ t(`bench.roleFit.${candidate.roleFit}`) }}</div>
                             </div>
                         </div>
                     </article>
@@ -92,6 +93,7 @@
                         <p v-if="hasNoStats" class="data-warning">{{ t('bench.noStats') }}</p>
                         <p v-else-if="hasLimitedComparison" class="data-warning">{{ t('bench.limitedComparison') }}</p>
                         <p v-if="hasTeammates" class="evidence-note">{{ t('bench.teammateNote') }}</p>
+                        <p v-if="topCandidates.some(candidate => candidate.roleFit)" class="evidence-note">{{ t('bench.roleFitNote') }}</p>
                         <p>{{ t('bench.methodDescription') }}</p>
                         <ul v-if="candidateDataNotes.length" class="candidate-data-notes">
                             <li v-for="note in candidateDataNotes" :key="note.championId">

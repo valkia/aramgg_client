@@ -30,6 +30,7 @@ export interface ChampionRankingEntry {
   championId: number
   name: string
   searchAliases?: string[]
+  roles?: string[]
   alias: string
   title: string
   iconUrl: string | null
@@ -430,6 +431,8 @@ export interface PerkPage extends LooseRecord {
   subStyleId: number
 }
 
+export type AramRoleFit = 'tank' | 'marksman' | 'mage'
+
 export interface AramRecommendationCandidate extends LooseRecord {
   championId: number
   name: string
@@ -441,6 +444,7 @@ export interface AramRecommendationCandidate extends LooseRecord {
   games: number | null
   tier: number | null
   dataAvailable: boolean
+  roleFit?: AramRoleFit
   score: number
   /** Weighted field availability, not a statistical confidence or win probability. */
   confidence: number

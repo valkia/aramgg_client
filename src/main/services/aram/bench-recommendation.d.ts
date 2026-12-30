@@ -1,5 +1,5 @@
 import type { ChampSelectSnapshot, GameflowPhase } from '../lcu/types.ts'
-import type { AramRecommendationDecisionReason } from '../../../shared/ipc-contract.ts'
+import type { AramRecommendationDecisionReason, AramRoleFit } from '../../../shared/ipc-contract.ts'
 
 export type AramBenchRecommendationStatus =
   | 'ready'
@@ -24,6 +24,7 @@ export interface AramBenchCandidate {
   score: number
   confidence: number
   dataAvailable: boolean
+  roleFit?: AramRoleFit
   availableStatsFields: string[]
   reasons: string[]
 }

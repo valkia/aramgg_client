@@ -24,6 +24,34 @@ beforeEach(() => {
 })
 
 describe('ARAM recommendation index loading', () => {
+  it('uses the four other picks and a single index to favor a missing primary role only in close comparisons', async () => {
+    const rows = [
+      ['mage'], ['support', 'mage'], ['fighter'], ['assassin'], ['marksman'], [' Tank ', 'support'], ['fighter', 'tank'],
+    ].map((roles, i) => ({ id: i + 1, roles, stats: { winRate: i === 5 ? 0.51 : 0.52, pickRate: 0.1, tier: 2 } }))
+    loadChampionRankings.mockResolvedValue(mapChampionRankings({ data: rows }, { locale: 'en-US', dataVersion: 'test' }))
+    const data = await loadChampionStatsForRecommendation(rows.map(r => r.id))
+    const draft = {
+      gameflowPhase: 'ChampSelect' as const, selfChampionId: 1, localPlayerCellId: 0,
+      myTeam: rows.slice(0, 5).map(({ id }) => ({ cellId: id - 1, championId: id })),
+      benchChampions: [{ championId: 6 }, { championId: 7 }],
+    }
+    const result = getAramBenchRecommendation(draft, data)
+    expect(result.recommendedChampion).toMatchObject({ championId: 6, roleFit: 'tank', winRate: 0.51 })
+    expect(result.candidates.filter(c => c.roleFit).map(c => c.championId)).toEqual([6])
+    expect(getAramBenchRecommendation(draft, { ...data, 2: { ...data['2'], roles: ['support'] } })
+      .currentChampion?.roleFit).toBe('mage')
+    expect(loadChampionRankings).toHaveBeenCalledOnce()
+    expect(getAramBenchRecommendation(draft, { ...data, 1: { ...data['1'], winRate: 0.6 } }).recommendedChampion?.championId).toBe(1)
+    expect(getAramBenchRecommendation(draft, { ...data, 6: { ...data['6'], winRate: null } })
+      .candidates.find(c => c.championId === 6)?.roleFit).toBeUndefined()
+    for (const roles of [undefined, [], ['unknown']]) {
+      expect(getAramBenchRecommendation(draft, { ...data, 3: { ...data['3'], roles } })
+        .candidates.some(c => c.roleFit)).toBe(false)
+    }
+    expect(getAramBenchRecommendation({ ...draft, myTeam: draft.myTeam.slice(0, 4) }, data)
+      .candidates.some(c => c.roleFit)).toBe(false)
+  })
+
   it('reads one index for the candidate batch and preserves missing fields and true zeroes into recommendations', async () => {
     const data = await loadChampionStatsForRecommendation([67, 99, 63, 999_999])
     expect(getDataLocale).toHaveBeenCalledTimes(1)

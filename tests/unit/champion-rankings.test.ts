@@ -54,6 +54,7 @@ describe('champion ranking index', () => {
     }
     expect(result.champions[0]).toEqual({
       championId: 67, name: payload.data[0].name, alias: 'Vayne', title: payload.data[0].title,
+      roles: ['marksman', 'assassin'],
       iconUrl: 'https://cdn.dtodo.cn/hextech/champion-icons/67.png', tier: 1, winRate: 0.5732,
       pickRate: 0.1388, numGames: null, gamePatch: '16.15', statsDate: '2026-07-30', source: 'tencent', region: 'CN',
     })

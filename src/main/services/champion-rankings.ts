@@ -56,8 +56,10 @@ export function mapChampionRankings(payload: unknown, context: RankingContext, m
     if (championId === null || seen.has(championId)) continue
     seen.add(championId)
     const stats = record(champion.stats ?? champion)
+    const roles = Array.isArray(champion.roles) ? champion.roles.map(role => text(role).toLowerCase()).filter(Boolean) : []
     champions.push({
       championId,
+      ...(roles.length ? { roles } : {}),
       ...(aliases.has(championId) ? { searchAliases: aliases.get(championId) } : {}),
       name: text(champion.name || champion.nameCN),
       alias: text(champion.alias || champion.nameEN),

@@ -4,6 +4,7 @@ import type { ChampionRankingEntry } from '../../../shared/ipc-contract.ts'
 type RecommendationStats = {
   name: string
   alias: string
+  roles?: string[]
   iconUrl?: string
   tier: number | null
   winRate: number | null
@@ -31,6 +32,7 @@ export async function loadChampionStatsForRecommendation(
     return [String(championId), {
       name: champion?.name || champion?.alias || String(championId),
       alias: champion?.alias || '',
+      roles: champion?.roles,
       iconUrl: champion?.iconUrl || undefined,
       tier: champion?.tier ?? null,
       winRate: champion?.winRate ?? null,
