@@ -34,14 +34,16 @@ const RECAP_KEY = 'liveAdvisor.lastRecap'
 const QUOTA_RESET_KEY = 'liveAdvisor.quotaResetAt'
 const DAY_MS = 86_400_000
 const DEATH_DEDUP_MS = 10_000
+const WEAPON_OF_DESTINY = 3081
 type Player = NonNullable<ReturnType<typeof readLiveAdvisorPlayer>>
 type GameTrigger = Exclude<LiveAdvisorTrigger, 'manual'>
-type AutoTrigger = { pending: boolean; retried: boolean }
+type AutoTrigger = { kind: Exclude<LiveAdvisorRecapDecision['trigger'], 'manual'>; pending: boolean; retried: boolean }
 type Selection = AutoTrigger & { pickedAugmentId: number | null; decision: LiveAdvisorRecapDecision | null }
 type Match = {
   player: Player | null
   candidateKey: string
   selection: Selection | null
+  destiny: AutoTrigger | null
   death: AutoTrigger | null
   autoRequestAfter: number
   lastAnalysis?: { at: number; input: string }
@@ -111,6 +113,7 @@ export function onLiveAdvisorKeyChanged(configured = false) {
   if (match) {
     match.autoRequestAfter = 0
     match.lastAnalysis = undefined
+    if (match.destiny) match.destiny.pending = false
   }
 }
 
@@ -176,7 +179,7 @@ export function applyLiveAdvisorFinalStats(data: PostGameSharePosterData, token:
 
 function createEmptyMatch(): Match {
   return {
-    player: null, candidateKey: '', selection: null, death: null, autoRequestAfter: 0, snapshot: null,
+    player: null, candidateKey: '', selection: null, destiny: null, death: null, autoRequestAfter: 0, snapshot: null,
     timeline: [], lastAdvice: null, decisions: [], enemyThreats: [], enemyAdShare: null, enemyApShare: null,
     augmentMeta: new Map(), recap: null,
   }
@@ -191,6 +194,13 @@ function finishMatch(current: Match) {
 function detachAugmentEvents() {
   unsubscribeAugmentEvents?.()
   unsubscribeAugmentEvents = null
+}
+
+// 各区服只看本人已选列表。已持有、恢复记录和当时不能分析的选择只记一次，不延后补扣。
+function observeDestiny(current: Match, myAugments: number[] | undefined, initial = false) {
+  if (current.destiny || !myAugments?.includes(WEAPON_OF_DESTINY)) return
+  const pending = !initial && !getLiveAdvisorSession().quotaResetAt && hasLiveAdvisorApiKey()
+  current.destiny = { kind: 'destiny', pending, retried: false }
 }
 
 export function setLiveAdvisorGameflow(next: GameflowPhase) {
@@ -209,8 +219,11 @@ export function setLiveAdvisorGameflow(next: GameflowPhase) {
   const current = createEmptyMatch()
   match = current
   if (typeof autoScreenshotService.onLiveAdvisorAugmentChange === 'function') {
+    observeDestiny(current, autoScreenshotService.getLiveAdvisorAugmentState().myAugments, true)
     unsubscribeAugmentEvents = autoScreenshotService.onLiveAdvisorAugmentChange(() => {
-      if (isCurrent(current)) wakePollNow(current)
+      if (!isCurrent(current)) return
+      observeDestiny(current, autoScreenshotService.getLiveAdvisorAugmentState().myAugments)
+      wakePollNow(current)
     })
   }
   schedulePoll(current, 0)
@@ -249,14 +262,14 @@ function recordTriggers(current: Match, player: Player, candidateIds: number[]):
   if (!current.player) triggers.push('match-start')
   if (player.isDead === true && current.player?.isDead === false) {
     triggers.push('death')
-    current.death = { pending: true, retried: false }
+    current.death = { kind: 'death', pending: true, retried: false }
   }
   if (player.isDead === false && current.player?.isDead === true) triggers.push('respawn')
   if (player.isDead === false) current.death = null
   if (candidatesChanged && candidateKey) triggers.push('augments')
   if (!candidateKey) current.selection = null
   else if (!current.selection) {
-    current.selection = { pending: true, retried: false, pickedAugmentId: null, decision: null }
+    current.selection = { kind: 'augments', pending: true, retried: false, pickedAugmentId: null, decision: null }
   }
   current.player = player
   current.candidateKey = candidateKey
@@ -266,8 +279,10 @@ function recordTriggers(current: Match, player: Player, candidateIds: number[]):
 }
 
 function canAnalyzeAutomatically(current: Match) {
+  // 已选结果有时比 OCR 清空上一轮候选更早到达。等候选消失后再发出装请求。
+  if (current.destiny?.pending && current.candidateKey) return false
   return !getLiveAdvisorSession().quotaResetAt && !analysisInFlight && Date.now() >= current.autoRequestAfter &&
-    (current.death?.pending || current.selection?.pending) && hasLiveAdvisorApiKey()
+    (current.death?.pending || current.selection?.pending || current.destiny?.pending) && hasLiveAdvisorApiKey()
 }
 
 function analysisInput(snapshot: LiveAdvisorMatchSnapshot) {
@@ -278,30 +293,37 @@ function analysisInput(snapshot: LiveAdvisorMatchSnapshot) {
 async function poll(current: Match) {
   const response = await getLCUServiceInstance().getLiveClientAllGameData()
   if (!isCurrent(current) || response?.status !== 200) return
-  const player = readLiveAdvisorPlayer(response.data)
-  if (!player) return
   const augmentState = autoScreenshotService.getLiveAdvisorAugmentState()
+  const player = readLiveAdvisorPlayer(response.data, augmentState.myAugments)
+  if (!player) return
+  const { myAugments } = player
+  observeDestiny(current, myAugments, !current.player)
   const candidates = augmentState.candidateAugments
   const owned = current.snapshot?.request.myAugments ?? []
   const selectionBeforePoll = current.selection
-  if (selectionBeforePoll && owned.length < augmentState.myAugments.length) {
-    const added = augmentState.myAugments.filter(id => !owned.includes(id))
+  if (selectionBeforePoll && owned.length < myAugments.length) {
+    const added = myAugments.filter(id => !owned.includes(id))
     if (added.length === 1) {
       selectionBeforePoll.pickedAugmentId = added[0]
       if (selectionBeforePoll.decision) selectionBeforePoll.decision.pickedAugmentId = added[0]
     }
   }
   const { triggers, candidatesChanged } = recordTriggers(current, player, candidates)
+  const destiny = current.destiny
+  if (destiny?.pending && (!myAugments.includes(WEAPON_OF_DESTINY) ||
+      getLiveAdvisorSession().quotaResetAt)) destiny.pending = false
   const canAnalyze = canAnalyzeAutomatically(current)
-  const ownedChanged = owned.join(',') !== augmentState.myAugments.join(',')
+  const ownedChanged = owned.join(',') !== myAugments.join(',')
   if (triggers.length || candidatesChanged || ownedChanged || canAnalyze || current.snapshot?.locale !== getDataLocale()) {
     const rawSnapshot = (await collectLiveAdvisorSnapshot({}, response)).data
-    if (!isCurrent(current)) return
+    // 采集期间刚选中时，交给已唤醒的下一轮统一处理，避免旧的阵亡请求重复扣点。
+    if (!isCurrent(current) || destiny !== current.destiny) return
     if (rawSnapshot?.source === 'live-client') {
       const restore = typeof autoScreenshotService.restoreSessionSelectedAugments === 'function'
         ? (ids: number[]) => autoScreenshotService.restoreSessionSelectedAugments(ids)
         : undefined
       const snapshot = syncSnapshotPersistedAugments(store, rawSnapshot, player.gameTimeSeconds, restore)
+      if (snapshot !== rawSnapshot) observeDestiny(current, snapshot.request.myAugments, true)
       current.snapshot = snapshot
       publish({ snapshot, trigger: triggers.at(-1) ?? sessionState().trigger })
     } else if (canAnalyze) return
@@ -314,6 +336,15 @@ async function poll(current: Match) {
     selection.pending = false
     if (death) death.pending = false
     void runAnalysis({}, current, snapshot, selection)
+  } else if (destiny?.pending) {
+    if (!snapshot.request.myAugments?.includes(WEAPON_OF_DESTINY) || snapshot.request.candidateAugments?.length) return
+    destiny.pending = false
+    if (death) death.pending = false
+    if (!destiny.retried) {
+      current.timeline.push({ trigger: 'destiny', gameTimeSeconds: player.gameTimeSeconds, candidateCount: 0 })
+      current.timeline = current.timeline.slice(-24)
+    }
+    void runAnalysis({ mode: 'items' }, current, snapshot, destiny)
   } else if (death?.pending) {
     death.pending = false
     const recent = current.lastAnalysis
@@ -333,10 +364,11 @@ async function runAnalysis(
   const revision = keyRevision
   const started = Date.now()
   const selection = current?.selection ?? null
-  const trigger = autoTrigger ? (autoTrigger === selection ? 'augments' : 'death') : 'manual'
-  if (current && isCurrent(current)) publish({ analyzing: true, result: null, ...(!snapshot ? { trigger: 'manual' } : {}) })
+  const trigger = autoTrigger?.kind ?? 'manual'
+  if (current && isCurrent(current)) publish({ analyzing: true, result: null, trigger })
   try {
-    const result = await analyzeLiveMatch(options, snapshot)
+    const response = await analyzeLiveMatch(options, snapshot)
+    const result: LiveAdvisorAnalyzeResult = response.success ? { ...response, trigger } : response
     if (revision !== keyRevision) return result
     if (result.errorCode === 'quota_exceeded') {
       const reset = nextQuotaReset(started)
@@ -376,12 +408,17 @@ async function runAnalysis(
       const advised = result.snapshot
       const stillWanted = () => {
         if (revision !== keyRevision || !isCurrent(current) || sessionState().result !== result) return false
-        if (trigger === 'death') return current.death === autoTrigger && current.player?.isDead === true
-        return current.selection === autoTrigger && current.candidateKey === advised.request.candidateAugments?.join(',') &&
+        if (trigger === 'destiny') {
+          const live = autoScreenshotService.getLiveAdvisorAugmentState()
+          return current.destiny === autoTrigger && !live.candidateAugments.length &&
+            current.player?.myAugments.includes(WEAPON_OF_DESTINY) === true && Boolean(result.data?.itemRecommendation?.nextItems.length)
+        }
+        if (trigger === 'death') return !current.destiny?.pending && current.death === autoTrigger && current.player?.isDead === true
+        return !current.destiny?.pending && current.selection === autoTrigger && current.candidateKey === advised.request.candidateAugments?.join(',') &&
           autoScreenshotService.getLiveAdvisorAugmentState().candidateAugments.join(',') === current.candidateKey
       }
       if (stillWanted()) {
-        void showCurrentChampionGuide('advisor', stillWanted, advised.summary.myChampionId)
+        void showCurrentChampionGuide(trigger === 'destiny' ? 'advisor-destiny' : 'advisor', stillWanted, advised.summary.myChampionId)
           .then(({ success }) => logger.debug('[live-advisor] quick advice', { trigger, shown: success }))
           .catch(() => logger.warn('[live-advisor] quick advice window unavailable'))
       }

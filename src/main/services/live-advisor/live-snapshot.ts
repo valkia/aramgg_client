@@ -36,7 +36,15 @@ export interface LiveSnapshotDiagnostics {
 
 const IGNORED_ENEMY_ITEM_IDS = new Set([2052, 220013, 3340, 3363, 3364])
 
-export function readLiveAdvisorPlayer(data: unknown) {
+// 兼容性假设：若 2999 在本人 activePlayer 上提供 myAugments，按已选 ID 列表读取。
+// 不扫描其他玩家、装备或候选。缺失或格式不符时仍保留客户端已确认的选择。
+function ownedAugments(local: unknown, activePlayer: Record<string, unknown>): number[] {
+  const ids = [Array.isArray(local) ? local : [], Array.isArray(activePlayer.myAugments) ? activePlayer.myAugments : []]
+  return uniquePositiveInts(ids.flat().filter(id => typeof id === 'number' ||
+    (typeof id === 'string' && /^\d+$/.test(id))), MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
+}
+
+export function readLiveAdvisorPlayer(data: unknown, localAugments?: number[]) {
   if (!isRecord(data) || !isRecord(data.gameData) || data.gameData.gameMode !== 'KIWI' || !isRecord(data.activePlayer)) return null
   const players = Array.isArray(data.allPlayers) ? data.allPlayers.filter(isRecord) : []
   const player = players[findLocalPlayerIndex(players, data.activePlayer)]
@@ -51,6 +59,7 @@ export function readLiveAdvisorPlayer(data: unknown) {
     deaths: stat('deaths'),
     assists: stat('assists'),
     itemIds: uniquePositiveInts(extractPlayerItemIds(player), 12),
+    myAugments: ownedAugments(localAugments, data.activePlayer),
   }
 }
 
@@ -138,7 +147,7 @@ export function buildSnapshotWithDiagnostics(params: {
   const enemyKeyItems = uniquePositiveInts(enemyRawItems, 30)
   const allyChampions = uniquePositiveInts(allyIds, 4)
   const enemyChampions = uniquePositiveInts(enemyIds, 5)
-  const myAugments = uniquePositiveInts(params.augmentState?.myAugments ?? [], MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
+  const myAugments = ownedAugments(params.augmentState?.myAugments, activePlayer)
   const candidateAugments = uniquePositiveInts(params.augmentState?.candidateAugments ?? [], 4)
   const rawGold = Number(activePlayer.currentGold)
   const gold = Number.isFinite(rawGold) && rawGold >= 0 ? Math.floor(rawGold) : null

@@ -189,6 +189,17 @@ describe.sequential('automatic screenshot service lifecycle', () => {
     expect(service.lastDetectedAugmentIds).toEqual([])
   })
 
+  it('本人新选中时更新已选列表并通知一次，重复通知和恢复记录不算新选择', () => {
+    const service = createRunningIdleService()
+    const listener = vi.fn()
+    const stop = service.onLiveAdvisorAugmentChange(listener)
+    service.restoreSessionSelectedAugments([1211])
+    for (const id of [3081, 3081]) mocks.onTencentSelection!({ at: Date.now(), index: 0, key: null, id })
+    stop()
+    expect(listener.mock.calls.filter(([reason]) => reason === 'selection-completed')).toHaveLength(1)
+    expect(service.getLiveAdvisorAugmentState().myAugments).toEqual([1211, 3081])
+  })
+
   it('keeps all five chosen augments in order until the match ends', () => {
     const service = createRunningIdleService()
     const picked = [1390, 3051, 2062, 1048, 3075]

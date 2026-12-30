@@ -15,12 +15,34 @@ vi.mock('../../src/main/modules/user-preferences.ts', () => ({
 vi.mock('../../src/main/modules/window-manager.ts', () => {
   const win = { isDestroyed: () => false, showInactive: m.show, moveTop: vi.fn(), hide: m.hide, webContents: { send: m.send } }
   return { ensurePopupWindow: async () => { if (m.ready) await m.ready; return win }, getPopupWindow: () => win,
-    getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.presentation.mock.lastCall?.[1] === true }),
+    getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.presentation.mock.lastCall?.[1] === true,
+      automaticAdvice: m.presentation.mock.lastCall?.[2] === true }),
     applyPopupWindowLayout: vi.fn(), setPopupPresentation: m.presentation }
 })
 import { showCurrentChampionGuide, hideCurrentChampionGuide } from '../../src/main/modules/champion-guide.ts'
 beforeEach(() => { vi.clearAllMocks(); m.state = { phase: 'InProgress', selectedChampionId: 112, lastChampionId: 145, revision: 1 }; m.hideInGame = true; m.showDetails = true; m.ready = null })
 describe('current champion guide', () => {
+  it('命运之武器刷新仍显示的自动浮窗并重新计时八秒，不覆盖手动窗口或绕过偏好', async () => {
+    vi.useFakeTimers()
+    try {
+      const pick = () => showCurrentChampionGuide('advisor-destiny', () => true, 112)
+      m.visible = true
+      expect((await pick()).success).toBe(false)
+      m.visible = false
+      await showCurrentChampionGuide('advisor', () => true, 112)
+      m.visible = true
+      await vi.advanceTimersByTimeAsync(5000)
+      m.auto = false
+      expect((await pick()).success).toBe(false)
+      m.auto = true
+      expect((await pick()).success).toBe(true)
+      expect(m.show).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(7999)
+      expect(m.hide).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(m.hide).toHaveBeenCalledOnce()
+    } finally { m.visible = false; m.auto = true; vi.useRealTimers() }
+  })
   it('自动建议仅在本人英雄、游戏前台且没有其他攻略时短暂显示，全窗点击穿透', async () => {
     vi.useFakeTimers()
     try {

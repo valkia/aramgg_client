@@ -914,6 +914,7 @@ export const messages = {
   ...baseMessages,
   'zh-MY': {
     ...baseMessages['zh-CN'],
+    liveAdvisor: liveAdvisorMessages['zh-MY'],
     yearInReview: yearInReviewMessages['zh-MY'],
     matchHistory: {
       ...baseMessages['zh-CN'].matchHistory,

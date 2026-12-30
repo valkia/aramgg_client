@@ -118,7 +118,12 @@
       v-if="advice.itemRecommendation?.nextItems.length"
       class="rounded border border-[var(--lol-border-soft)] bg-[#091520]/80 p-2.5"
     >
-      <h4 class="m-0 mb-2 text-xs font-semibold text-[var(--lol-gold-2)]">{{ t('liveAdvisor.itemsTitle') }}</h4>
+      <h4 class="m-0 mb-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[var(--lol-gold-2)]">
+        {{ t('liveAdvisor.itemsTitle') }}
+        <span v-if="destinyPick" class="rounded bg-[#c29c6d]/20 px-1.5 py-0.5 text-[10px] text-[#ffe2a7]">
+          {{ t('liveAdvisor.triggers.destiny') }}
+        </span>
+      </h4>
       <div class="flex flex-col gap-2">
         <article
           v-for="item in advice.itemRecommendation.nextItems"
@@ -222,6 +227,7 @@ const props = defineProps<{
   advice: LiveAdvisorResponse
   quota: LiveAdvisorQuotaInfo | null
   showAugments: boolean
+  destinyPick: boolean
   currentGold?: number | null
 }>()
 

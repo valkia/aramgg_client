@@ -28,7 +28,7 @@ export function collectAugmentMetaFromAdvice(
 }
 
 export function buildDecisionFromAdvice(params: {
-  trigger: 'death' | 'augments' | 'manual'
+  trigger: LiveAdvisorRecapDecision['trigger']
   snapshot: LiveAdvisorMatchSnapshot
   data: LiveAdvisorResponse
 }): LiveAdvisorRecapDecision | null {
@@ -113,7 +113,7 @@ export interface MatchAdviceAccumulator {
 
 export function applyAdviceToMatch(params: {
   target: MatchAdviceAccumulator
-  trigger: 'death' | 'augments' | 'manual'
+  trigger: LiveAdvisorRecapDecision['trigger']
   snapshot: LiveAdvisorMatchSnapshot
   data: LiveAdvisorResponse
   selection: { pickedAugmentId: number | null; decision: LiveAdvisorRecapDecision | null } | null

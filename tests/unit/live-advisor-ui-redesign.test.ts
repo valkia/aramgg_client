@@ -68,6 +68,37 @@ function makeI18n() {
 }
 
 describe('live advisor UI redesign & tier augment targets', () => {
+  it.each([true, false])('选中命运之武器时突出触发原因并保留紧急出装理由，之后阵亡不再标记 compact=%s', async compact => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true } })
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, locale: 'zh-CN', request: { myChampion: 119, myAugments: [3081] },
+      summary: { myChampionId: 119, myChampionName: '德莱文', enemyCount: 5, myItemCount: 1, candidateAugmentCount: 0 },
+    }
+    const data = {
+      meta: { publicPatch: '26.24', latencyMs: 30 }, matchSummary: { enemyProfile: { threats: ['high_heal'] }, allyProfile: {} },
+      itemRecommendation: { nextItems: [{ id: 3033, name: '凡性的提醒', score: 88, priority: 'urgent_counter', reasons: ['需要重伤压制回血'] }] },
+    }
+    const session = { revision: 1, snapshot, trigger: 'destiny', analyzing: false, result: { success: true, data, snapshot, trigger: 'destiny' } }
+    mocks.getSession.mockResolvedValue(session)
+    mocks.getMatchSnapshot.mockResolvedValue({ success: true, data: snapshot })
+    wrapper = mount(LiveAdvisorPanel, { props: { compact, championId: 119, localAugments: LOCAL_AUGMENTS }, global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.findAll(compact ? 'h3' : 'h4').some(title => title.text().includes('选中命运之武器'))).toBe(true)
+    expect(wrapper.text()).toContain('凡性的提醒')
+    expect(wrapper.text()).toContain('需要重伤压制回血')
+    expect(wrapper.text()).not.toContain('白银强力')
+    for (const cb of mocks.listeners.get('live-advisor-session-changed')!) cb({ ...session, revision: 2, trigger: 'respawn' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('选中命运之武器')
+    for (const cb of mocks.listeners.get('live-advisor-session-changed')!) {
+      cb({ ...session, revision: 3, trigger: 'death', result: { ...session.result, trigger: 'death' } })
+    }
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('选中命运之武器')
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+
   it('首页未配置 Key 时可免费预览，无任何分析请求', async () => {
     vi.stubGlobal('electronAPI', { liveAdvisor: {} })
     mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: false, apiOrigin: 'https://data.dtodo.cn' } })

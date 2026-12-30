@@ -84,7 +84,7 @@ export interface LiveAdvisorAnalyzeOptions {
   candidateAugmentsOverride?: number[]
 }
 
-export type LiveAdvisorTrigger = 'match-start' | 'death' | 'respawn' | 'augments' | 'manual'
+export type LiveAdvisorTrigger = 'match-start' | 'death' | 'respawn' | 'augments' | 'destiny' | 'manual'
 
 export interface LiveAdvisorSessionUpdate {
   revision: number
@@ -96,7 +96,7 @@ export interface LiveAdvisorSessionUpdate {
 }
 
 export interface LiveAdvisorRecapDecision {
-  trigger: 'death' | 'augments' | 'manual'
+  trigger: 'death' | 'augments' | 'destiny' | 'manual'
   gameTimeSeconds: number | null
   gold: number | null
   killsDiff: number | null
@@ -265,6 +265,8 @@ export type LiveAdvisorErrorCode =
   | 'upstream_error'
 
 export interface LiveAdvisorAnalyzeResult {
+  // 记录发起这次分析的原因，之后的复活等快照事件不会改变它。
+  trigger?: LiveAdvisorRecapDecision['trigger']
   observationId?: string
   displayPending?: boolean
   durationMs?: number

@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveAdvisorMatchSnapshot } from '../../src/shared/live-advisor-types.ts'
+import { buildSnapshotFromLiveClientData } from '../../src/main/services/live-advisor/live-snapshot.ts'
 import type { PostGameSharePosterData } from '../../src/main/services/post-game-share.ts'
 
 const m = vi.hoisted(() => ({
   store: new Map<string, unknown>(),
   candidates: [] as number[],
   owned: [] as number[],
+  reported: undefined as unknown,
   listeners: new Set<(reason: string) => void>(),
   dead: false,
   keyConfigured: true,
@@ -37,7 +39,7 @@ vi.mock('../../src/main/modules/window-manager.ts', () => ({ notifyAllWindows: m
 vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.showGuide }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({
   getLCUServiceInstance: () => ({ getLiveClientAllGameData: async () => ({ status: 200, data: {
-    gameData: { gameMode: 'KIWI', gameTime: m.clock }, activePlayer: { riotId: 'Local#TEST' },
+    gameData: { gameMode: 'KIWI', gameTime: m.clock }, activePlayer: { riotId: 'Local#TEST', myAugments: m.reported },
     allPlayers: [{ riotId: 'Local#TEST', isDead: m.dead, scores: { kills: 3, deaths: 1, assists: 7 }, items: [{ itemID: 3006 }] }],
   } }) }),
 }))
@@ -63,6 +65,7 @@ describe('live advisor match events', () => {
     m.store.clear()
     m.candidates = []
     m.owned = []
+    m.reported = undefined
     m.listeners.clear()
     m.clock = 30
     m.dead = false
@@ -84,6 +87,163 @@ describe('live advisor match events', () => {
   })
 
   const exhausted = { success: false, httpStatus: 429, errorCode: 'quota_exceeded' }
+
+  async function confirmPick(id: number) {
+    m.owned = [...new Set([...m.owned, id])]
+    for (const listener of m.listeners) listener('selection-completed')
+    m.candidates = []
+    for (const listener of m.listeners) listener('tencent-selection-completed')
+    await vi.advanceTimersByTimeAsync(10)
+  }
+
+  it('空列表的选卡通知不触发，无腾讯通知的新持有也能触发', async () => {
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    for (const listener of m.listeners) listener('selection-completed')
+    await tick()
+    m.owned = [1053]
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.owned = [1053, 3081]
+    await tick()
+    expect(m.showGuide).toHaveBeenCalledExactlyOnceWith('advisor-destiny', expect.any(Function), 119)
+    expect(m.analyze).toHaveBeenCalledWith({ mode: 'items' }, expect.objectContaining({
+      request: expect.objectContaining({ myAugments: [1053, 3081] }),
+    }))
+    await tick(8)
+    expect(m.analyze).toHaveBeenCalledOnce()
+  })
+
+  it('模拟 2999 仅返回本人 myAugments，等候选消失后触发，双来源去重', async () => {
+    m.snapshot.mockImplementation(async (_options, live) => ({ data: buildSnapshotFromLiveClientData({
+      allGameData: live.data, locale: 'zh-CN', fallbackChampionId: 119, roster: [],
+      augmentState: { candidateAugments: m.candidates, myAugments: m.owned },
+    }) }))
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    for (const value of [null, [], '', '3081', [null, 0, {}, [3081]], [1053]]) {
+      m.reported = value
+      await tick()
+    }
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.analyze.mockImplementationOnce(async (_options, snapshot) => ({
+      success: true, snapshot, data: { augmentRecommendation: { candidates: [{ found: true, id: 3081, name: '命运之武器' }] } },
+    }))
+    m.candidates = [3081, 1107, 2083]
+    await tick()
+    expect(m.showGuide).toHaveBeenCalledWith('advisor', expect.any(Function), 119)
+    m.reported = [1053, 3081, '3081']
+    await tick()
+    expect(m.analyze).toHaveBeenCalledOnce()
+    m.candidates = []
+    await tick()
+    expect(m.analyze).toHaveBeenLastCalledWith({ mode: 'items' }, expect.objectContaining({
+      request: expect.objectContaining({ myAugments: [1053, 3081] }),
+      summary: expect.objectContaining({ myAugmentCount: 2 }),
+    }))
+    expect(m.showGuide).toHaveBeenLastCalledWith('advisor-destiny', expect.any(Function), 119)
+    expect(m.showGuide.mock.lastCall![1]()).toBe(true)
+    await confirmPick(3081)
+    await tick(6)
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+    expect(m.showGuide).toHaveBeenCalledTimes(2)
+    setLiveAdvisorGameflow('None')
+    expect(getLiveAdvisorRecap()?.decisions?.[0].pickedAugmentId).toBe(3081)
+  })
+
+  it('候选和选中命运之武器各分析一次，第二次只推荐出装，连发事件和重连不补扣', async () => {
+    m.candidates = [1053, 3081, 1336]
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    expect(m.showGuide).toHaveBeenCalledExactlyOnceWith('advisor', expect.any(Function), 119)
+    await confirmPick(3081)
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+    expect(m.analyze).toHaveBeenLastCalledWith({ mode: 'items' }, expect.objectContaining({
+      request: { myChampion: 119, myAugments: [3081], candidateAugments: [] },
+    }))
+    expect(m.showGuide).toHaveBeenLastCalledWith('advisor-destiny', expect.any(Function), 119)
+    const allowed = m.showGuide.mock.lastCall![1]
+    expect(allowed()).toBe(true)
+    expect(getLiveAdvisorSession().trigger).toBe('destiny')
+    expect(getLiveAdvisorSession().result?.trigger).toBe('destiny')
+    await confirmPick(3081)
+    await tick(10)
+    expect(m.showGuide).toHaveBeenCalledTimes(2)
+    setLiveAdvisorGameflow('None')
+    expect(allowed()).toBe(false)
+    expect(getLiveAdvisorRecap()?.decisions?.map(d => d.trigger)).toEqual(['augments', 'destiny'])
+    expect(getLiveAdvisorRecap()?.timeline.filter(e => e.trigger === 'destiny')).toHaveLength(1)
+    m.owned = []
+    setLiveAdvisorGameflow('InProgress')
+    await tick()
+    expect(m.owned).toEqual([3081])
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('选卡请求未完成时记住命运之武器，旧结果不抢弹，和同时阵亡合并', async () => {
+    let finish!: () => void
+    m.analyze.mockImplementationOnce((_options, snapshot) => new Promise(resolve => {
+      finish = () => resolve({ success: true, snapshot, data: { itemRecommendation: { nextItems: [{ name: 'old' }] } } })
+    }))
+    m.candidates = [3081, 2083, 1336]
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await confirmPick(3081)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    finish()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(m.showGuide).toHaveBeenCalledExactlyOnceWith('advisor-destiny', expect.any(Function), 119)
+    await tick(6)
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+    m.candidates = [3010, 3011, 3012]
+    expect(m.showGuide.mock.lastCall![1]()).toBe(false)
+  })
+
+  it('阵亡快照采集期间确认选中时只发一次出装分析，复活后保留原推荐来源', async () => {
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    let finish!: () => void
+    const oldSnapshot = getLiveAdvisorSession().snapshot
+    m.snapshot.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: oldSnapshot })
+    }))
+    m.dead = true
+    await tick()
+    await confirmPick(3081)
+    finish()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(m.showGuide).toHaveBeenCalledExactlyOnceWith('advisor-destiny', expect.any(Function), 119)
+    m.dead = false
+    await tick()
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(getLiveAdvisorSession()).toMatchObject({ trigger: 'respawn', result: { trigger: 'destiny' } })
+  })
+
+  it('普通选择、初始持有或缺少 Key 不触发，额度不足不弹窗', async () => {
+    m.owned = [3081]
+    setLiveAdvisorGameflow('InProgress')
+    await tick()
+    await confirmPick(1053)
+    expect(m.analyze).not.toHaveBeenCalled()
+    setLiveAdvisorGameflow('GameStart')
+    m.owned = []
+    m.keyConfigured = false
+    setLiveAdvisorGameflow('InProgress')
+    await confirmPick(3081)
+    m.keyConfigured = true
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    setLiveAdvisorGameflow('GameStart')
+    m.owned = []
+    setLiveAdvisorGameflow('InProgress')
+    m.analyze.mockResolvedValueOnce(exhausted)
+    await confirmPick(3081)
+    await tick(4)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(m.showGuide).not.toHaveBeenCalled()
+    expect(getLiveAdvisorSession().quotaResetAt).toBeTruthy()
+  })
 
   it('仅在自动分析成功时打开速查，不为展示额外请求或在 429 时弹出', async () => {
     setLiveAdvisorGameflow('InProgress')

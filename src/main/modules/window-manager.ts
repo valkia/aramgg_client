@@ -253,7 +253,7 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
 }
 
 export function getPopupPresentation() {
-    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: popupClickThrough, dragging: quickGuideDrag !== null }
+    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: popupClickThrough, dragging: quickGuideDrag !== null, automaticAdvice }
 }
 
 function cursorOverQuickGuideHeader(cursor: WindowPosition, bounds: Rectangle): boolean {

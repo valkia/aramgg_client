@@ -4,7 +4,12 @@
     class="rounded-[10px] border border-[#c29c6d]/35 bg-[#091520]/95 px-3 py-2.5 text-[11px] leading-4 text-[var(--lol-text)]"
   >
     <div class="flex items-center justify-between gap-2">
-      <h3 class="m-0 font-semibold text-[var(--lol-gold-2)]">{{ t('liveAdvisor.tabLabel') }}</h3>
+      <h3 class="m-0 flex flex-wrap items-center gap-1.5 font-semibold text-[var(--lol-gold-2)]">
+        {{ t('liveAdvisor.tabLabel') }}
+        <span v-if="destinyPick" class="rounded bg-[#c29c6d]/20 px-1.5 py-0.5 text-[10px] text-[#ffe2a7]">
+          {{ t('liveAdvisor.triggers.destiny') }}
+        </span>
+      </h3>
       <span v-if="topThreat" data-online-advice class="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
         {{ topThreat }}
       </span>
@@ -26,7 +31,8 @@
               {{ nextItem.priorityLabel }}
             </span>
           </div>
-          <p v-if="nextItem.reason" class="m-0 line-clamp-1 text-[10px] text-[var(--lol-muted)]">{{ nextItem.reason }}</p>
+          <p v-if="nextItem.reason" class="m-0 text-[10px] text-[var(--lol-muted)]"
+            :class="destinyPick ? 'line-clamp-3' : 'line-clamp-1'">{{ nextItem.reason }}</p>
         </div>
       </div>
       <div
@@ -68,7 +74,7 @@
     </div>
 
     <!-- 无待选海克斯时：常驻显示白 / 金 / 棱彩各 1 推荐海克斯 -->
-    <div v-else-if="tierPicks.length" class="mt-2">
+    <div v-else-if="!destinyPick && tierPicks.length" class="mt-2">
       <div class="mb-1 flex items-center justify-between gap-2 text-[10px] text-[var(--lol-muted)]">
         <span>{{ t('liveAdvisor.tierPicksShort') }}</span>
         <span>{{ t('liveAdvisor.quick.localWinRate') }}</span>
@@ -125,6 +131,7 @@ defineProps<{
   statusText: string
   topThreat: string | null
   nextItem: QuickNextItem | null
+  destinyPick: boolean
   candidateChoices: QuickAugmentChoice[]
   tierPicks: TierAugmentPick[]
   showOnlineCandidates: boolean

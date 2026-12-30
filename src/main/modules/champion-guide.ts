@@ -26,14 +26,14 @@ function scheduleQuickGuideHide() {
 }
 
 export async function showCurrentChampionGuide(
-    source: 'manual' | 'quick' | 'tab' | 'preference' | 'quick-preview' | 'advisor' = 'manual',
+    source: 'manual' | 'quick' | 'tab' | 'preference' | 'quick-preview' | 'advisor' | 'advisor-destiny' = 'manual',
     stillWanted: () => boolean = () => true,
     advisedChampionId?: number,
 ): Promise<OperationResult> {
     const state = getChampionMonitorState()
     const inGame = state.phase === 'GameStart' || state.phase === 'InProgress'
     const preview = source === 'quick-preview'
-    const automatic = source === 'advisor'
+    const automatic = source === 'advisor' || source === 'advisor-destiny'
     const quick = source === 'quick' || preview || automatic
     const passive = source === 'tab' || quick
     const championId = preview ? QUICK_GUIDE_SAMPLE_CHAMPION_ID : state.selectedChampionId ?? advisedChampionId
@@ -43,9 +43,12 @@ export async function showCurrentChampionGuide(
     }
     const allowed = () => {
         if (automatic) {
+            const popup = getPopupPresentation()
+            // 快速选中时，刷新尚未消失的自动建议并重新计时，手动打开的攻略始终优先。
+            const refresh = source === 'advisor-destiny' && popup.automaticAdvice
             if (state.phase !== 'InProgress' || advisedChampionId !== championId ||
                 !shouldShowChampionDetails() || store.get('liveAdvisor.showQuickAdvice') === false ||
-                getPopupPresentation().visible) return false
+                (popup.visible && !refresh)) return false
             return process.platform === 'darwin'
                 ? getMacTabState(store.get('championInsight.tabGuide') === true)?.gameFrontmost === true
                 : isWindowsGameFrontmost()

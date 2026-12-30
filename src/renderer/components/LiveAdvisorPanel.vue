@@ -5,6 +5,7 @@
     :status-text="compactStatus"
     :top-threat="compactTopThreat"
     :next-item="compactItem"
+    :destiny-pick="destinyPick"
     :candidate-choices="compactAugments"
     :tier-picks="allAugmentsOwned ? [] : tierPicks"
     :show-online-candidates="showLiveAugmentAdvice"
@@ -50,7 +51,7 @@
     />
 
     <LiveAdvisorLocalCandidates
-      v-if="!showLiveAugmentAdvice && (snapshot?.source === 'live-client' || tierPicks.length > 0)"
+      v-if="!destinyPick && !showLiveAugmentAdvice && (snapshot?.source === 'live-client' || tierPicks.length > 0)"
       :candidates="localCandidates"
       :tier-picks="tierPicks"
       :all-augments-owned="allAugmentsOwned"
@@ -64,6 +65,7 @@
       ref="resultView"
       :advice="advice"
       :quota="quota"
+      :destiny-pick="destinyPick"
       :show-augments="showLiveAugmentAdvice"
       :current-gold="snapshot?.summary.gold ?? null"
     />
@@ -131,6 +133,9 @@ let sessionRevision = -1
 const candidateIds = computed(() => snapshot.value?.request?.candidateAugments ?? [])
 const ownedAugmentIds = computed(() => snapshot.value?.request?.myAugments ?? [])
 const allAugmentsOwned = computed(() => ownedAugmentIds.value.length >= MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
+// 标记这次弹窗的触发原因。之后阵亡、手动分析或单纯持有该海克斯都不沿用标记。
+const destinyPick = computed(() => !props.preview && !analyzing.value && !candidateIds.value.length &&
+  lastResult.value?.trigger === 'destiny' && Boolean(advice.value?.itemRecommendation?.nextItems.length))
 
 const tierPicks = computed(() => buildTierAugmentPicks(props.localAugments, ownedAugmentIds.value))
 const localCandidates = computed(() => sortLocalAugmentCandidates(props.localAugments, candidateIds.value))
