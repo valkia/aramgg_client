@@ -1,6 +1,9 @@
 import logger from '../../modules/logger.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
+import type { SupportedDataLocale } from '../../../shared/ipc-contract.ts'
+import { formatItemSetIndex, getBuildStyle, itemSetLabels, type ItemSetLabels } from './item-set-labels.ts'
 import {
+  getDataLocale,
   loadChampionBuild,
   loadChampionName,
 } from '../../data-loader.ts'
@@ -17,6 +20,8 @@ type ChampionLike = {
   nameEN?: string
   alias?: string
   nameCN?: string
+  name?: string
+  title?: string
 }
 
 type BuildRecord = {
@@ -65,8 +70,19 @@ function getChampionKey(champion: ChampionLike, championName: ChampionLike | nul
   return String(rawKey).replace(/[^a-zA-Z0-9]/g, '')
 }
 
-function getChampionLabel(champion: ChampionLike, championName: ChampionLike | null = null): string {
-  return getChampionKey(champion, championName) || String(getChampionId(champion))
+function getChampionLabel(champion: ChampionLike, championName: ChampionLike | null, locale: SupportedDataLocale): string {
+  // The loader maps the active locale's name to nameCN. English display names use title (e.g. Wukong).
+  const candidates = [
+    ...(locale === 'en-US' ? [championName?.title, champion.title] : []),
+    championName?.nameCN, championName?.name, champion.nameCN, champion.name,
+    championName?.nameEN, champion.nameEN, championName?.alias, champion.alias,
+  ]
+  for (const value of candidates) {
+    if (typeof value !== 'string') continue
+    const name = value.trim().replace(/\s+/g, ' ')
+    if (name && !/^英雄 \d+$/.test(name)) return name
+  }
+  return `#${getChampionId(champion)}`
 }
 
 function normalizeItemIds(record: BuildRecord): string[] {
@@ -154,15 +170,6 @@ function getBuildTags(build: any): string[] {
     })
 }
 
-function getBuildTitleTag(build: any, index: number): string {
-  const tags = getBuildTags(build)
-  if (tags.length) {
-    return tags.join(', ')
-  }
-
-  return build?.tier || build?.role || `Build ${index + 1}`
-}
-
 function getBuildSkipReason(build: any): string | null {
   const coreRecords = build?.coreItems || build?.recommended || []
   const buildGames = getBuildGames(build)
@@ -208,38 +215,26 @@ function collectBuilds(builds: any): any[] {
     .slice(0, MAX_ITEM_SETS_PER_CHAMPION)
 }
 
-function normalizePercent(value: unknown): number | null {
+const percentFormat = new Intl.NumberFormat('en-US', {
+  style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1,
+})
+
+function formatPercent(value: unknown): string | null {
   const numberValue = Number(value)
-  if (!Number.isFinite(numberValue) || numberValue <= 0) {
+  if (!Number.isFinite(numberValue) || numberValue <= 0 || numberValue > 100) {
     return null
   }
 
-  return numberValue <= 1 ? numberValue * 100 : numberValue
+  return percentFormat.format(numberValue <= 1 ? numberValue : numberValue / 100)
 }
 
-function formatPercent(value: unknown): string | null {
-  const normalized = normalizePercent(value)
-  return normalized == null ? null : `${normalized.toFixed(2)}%`
-}
-
-function formatBlockStats(record: BuildRecord): string {
-  const parts = []
-  const pickRate = formatPercent(record.pickRate)
-  const winRate = formatPercent(record.winRate)
-
-  if (record.games) {
-    parts.push(`Games ${Math.round(record.games)}`)
-  }
-
-  if (pickRate) {
-    parts.push(`Pick ${pickRate}`)
-  }
-
-  if (winRate) {
-    parts.push(`Win ${winRate}`)
-  }
-
-  return parts.length ? `, ${parts.join(', ')}` : ''
+function formatBlockTitle(label: string, index: number, record: BuildRecord, labels: ItemSetLabels): string {
+  const parts = [`${label} ${formatItemSetIndex(index)}`]
+  const winRate = formatPercent(record.winRate ?? record.win_rate)
+  const pickRate = formatPercent(record.pickRate ?? record.pick_rate)
+  if (winRate) parts.push(`${labels.win} ${winRate}`)
+  if (pickRate) parts.push(`${labels.pick} ${pickRate}`)
+  return parts.join(' · ')
 }
 
 function toBlockItems(itemIds: string[]) {
@@ -249,7 +244,7 @@ function toBlockItems(itemIds: string[]) {
   }))
 }
 
-function createSequenceBlocks(records: BuildRecord[], label: string, limit: number) {
+function createSequenceBlocks(records: BuildRecord[], label: string, limit: number, labels: ItemSetLabels) {
   return getTrustedRecords(records)
     .map((record) => ({
       record,
@@ -258,7 +253,7 @@ function createSequenceBlocks(records: BuildRecord[], label: string, limit: numb
     .filter(({ itemIds }) => itemIds.length > 0)
     .slice(0, limit)
     .map(({ record, itemIds }, index) => ({
-      type: `ARAMGG ${label} #${index + 1}${formatBlockStats(record)}`,
+      type: formatBlockTitle(label, index, record, labels),
       items: toBlockItems(itemIds),
     }))
 }
@@ -288,7 +283,7 @@ function createSingleItemBlock(
 
   return [
     {
-      type: `ARAMGG ${label}`,
+      type: label,
       items: toBlockItems(itemIds),
     },
   ]
@@ -305,24 +300,21 @@ function collectBlockedItemIds(records: BuildRecord[], limit: number): Set<strin
 }
 
 function createItemSet(
-  champion: ChampionLike,
-  championName: ChampionLike | null,
+  championId: number,
+  title: string,
   build: any,
-  index: number
+  labels: ItemSetLabels
 ) {
-  const championId = getChampionId(champion)
-  const championLabel = getChampionLabel(champion, championName)
-  const buildTag = getBuildTitleTag(build, index)
   const coreRecords = build?.coreItems || build?.recommended || []
   const blockedSituationalItemIds = collectBlockedItemIds(coreRecords, 5)
   const blocks = [
-    ...createSequenceBlocks(build?.startingItems || [], 'Starter', 3),
-    ...createSequenceBlocks(coreRecords, 'Core', 5),
-    ...createSequenceBlocks(build?.fullItems || [], 'Full Build', 3),
-    ...createSingleItemBlock(build?.itemExtensions || [], 'Next Items', 12),
+    ...createSequenceBlocks(build?.startingItems || [], labels.starter, 3, labels),
+    ...createSequenceBlocks(coreRecords, labels.core, 5, labels),
+    ...createSequenceBlocks(build?.fullItems || [], labels.full, 3, labels),
+    ...createSingleItemBlock(build?.itemExtensions || [], labels.next, 12),
     ...createSingleItemBlock(
       build?.situationalItems || [],
-      'Situational Items',
+      labels.situational,
       18,
       blockedSituationalItemIds
     ),
@@ -333,7 +325,7 @@ function createItemSet(
   }
 
   return {
-    title: `ARAMGG ARAM ${championLabel} ${buildTag}${build?.patch ? ` ${build.patch}` : ''}`,
+    title,
     associatedMaps: [SUMMONERS_RIFT_MAP_ID, ARAM_MAP_ID],
     associatedChampions: [championId],
     blocks,
@@ -347,30 +339,47 @@ function createItemSet(
   }
 }
 
-export function createItemSets(champion: ChampionLike, championName: ChampionLike | null, builds: any): {
+export function createItemSets(
+  champion: ChampionLike,
+  championName: ChampionLike | null,
+  builds: any,
+  locale: SupportedDataLocale = getDataLocale()
+): {
   itemSets: any[]
   skippedBuilds: Array<{ title: string; reason: string }>
   totalBuilds: number
 } {
   const trustedBuilds = collectBuilds(builds)
+  const labels = itemSetLabels[locale]
+  const championId = getChampionId(champion)
+  const baseTitle = `ARAMGG ${getChampionLabel(champion, championName, locale)}`
   const itemSets: any[] = []
   const skippedBuilds: Array<{ title: string; reason: string }> = []
 
-  trustedBuilds.forEach((build, index) => {
-    const title = getBuildTitleTag(build, index)
+  trustedBuilds.forEach((build) => {
+    const style = getBuildStyle(getBuildTags(build), labels)
+    const title = style ? `${baseTitle} · ${style}` : baseTitle
     const skipReason = getBuildSkipReason(build)
     if (skipReason) {
       skippedBuilds.push({ title, reason: skipReason })
       return
     }
 
-    const itemSet = createItemSet(champion, championName, build, index)
+    const itemSet = createItemSet(championId, title, build, labels)
     if (itemSet) {
       itemSets.push(itemSet)
     } else {
       skippedBuilds.push({ title, reason: 'missing-build-blocks' })
     }
   })
+
+  // Different routes can have the same visible title after hiding source and mode tags.
+  for (const title of new Set(itemSets.map(set => set.title))) {
+    const matches = itemSets.filter(set => set.title === title)
+    if (matches.length > 1) {
+      matches.forEach((set, index) => { set.title += ` ${formatItemSetIndex(index)}` })
+    }
+  }
 
   return {
     itemSets,
@@ -386,7 +395,9 @@ function withItemSetUid(itemSet: any, index = 0): any {
   }
 }
 
-function formatInstallError(reason: string | null | undefined): string {
+function formatInstallError(reason: string | null | undefined): string | null {
+  if (reason === 'locale-changed') return null // Use the renderer's current localized fallback.
+
   if (reason === 'low-confidence-build-data') {
     return '出装样本不足，已跳过写入'
   }
@@ -459,16 +470,21 @@ async function installChampionItemSet(
   providedChampionName: ChampionLike | null = null
 ): Promise<ChampionInstallResult> {
   const championId = getChampionId(champion)
+  const locale = getDataLocale()
 
   try {
     const hasProvidedBuilds = Array.isArray(providedBuilds)
     const hasProvidedChampionName = providedChampionName && typeof providedChampionName === 'object'
     const [buildData, championName] = await Promise.all([
-      hasProvidedBuilds ? Promise.resolve(null) : loadChampionBuild(championId),
-      hasProvidedChampionName ? Promise.resolve(providedChampionName) : loadChampionName(championId),
+      hasProvidedBuilds ? Promise.resolve(null) : loadChampionBuild(championId, locale),
+      hasProvidedChampionName ? Promise.resolve(providedChampionName) : loadChampionName(championId, locale),
     ])
     const builds = hasProvidedBuilds ? providedBuilds : buildData?.builds
     const championKey = getChampionKey(champion, championName)
+
+    if (locale !== getDataLocale()) {
+      return { championId, championKey, writtenItemSetCount: 0, success: false, skipped: true, reason: 'locale-changed' }
+    }
 
     if (!championId || !championKey) {
       return {
@@ -481,7 +497,7 @@ async function installChampionItemSet(
       }
     }
 
-    const buildItemSets = createItemSets(champion, championName, builds)
+    const buildItemSets = createItemSets(champion, championName, builds, locale)
     if (buildItemSets.skippedBuilds.length > 0) {
       logger.info('[item-set] builds skipped', {
         championId,

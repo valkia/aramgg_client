@@ -1116,7 +1116,8 @@ export class LCUService {
     const isManagedAramggItemSet = (set: any) => {
       const setUid = String(set?.uid || '')
       const setTitle = String(set?.title || '')
-      // 用户复制的单个分组不能作为删除整套出装的依据。
+      // 新版标题只有品牌和本地化名称，不能按品牌或分组删除玩家的自建方案。
+      // 仅旧版缺少 UID 的方案沿用专用标题前缀识别。
       return setUid.startsWith('aramgg-') || (!setUid && setTitle.startsWith('ARAMGG ARAM '))
     }
 
@@ -1178,8 +1179,10 @@ export class LCUService {
       if (putResult.status === 413 && auth === this.auth && Number.isSafeInteger(championId) &&
           championId > 0 && firstItemSet?.uid === 'aramgg-aram-current' && firstItemSet.blocks?.length) {
         const single = { ...firstItemSet, uid: `aramgg-aram-fallback-${championId}` }
+        // 整库写入失败时，旧版或其他语言的同英雄方案也不能重复追加。
         const forChampion = (set: any) => set?.uid === single.uid ||
-          (set?.title?.startsWith?.('ARAMGG ARAM ') && Number(set.associatedChampions?.[0]) === championId)
+          (Number(set?.associatedChampions?.[0]) === championId &&
+            (isManagedAramggItemSet(set) || set.title === single.title || set.title?.startsWith?.('ARAMGG ARAM ')))
         const sameBuild = (set: any) => forChampion(set) && set.title === single.title &&
           Number(set.associatedChampions?.[0]) === championId && Array.isArray(set.blocks) &&
           set.blocks.length === single.blocks.length && set.blocks.every((block: any, i: number) =>

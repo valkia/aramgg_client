@@ -6,6 +6,7 @@ import { applyLiveAdvisorFinalStats, getLiveAdvisorRecapToken, setLiveAdvisorGam
 import { readLiveAdvisorPlayer } from '../services/live-advisor/live-snapshot.ts'
 import { resolveLivePlayer } from '../services/live-player.ts'
 import { getLolGameStatus } from '../screenshot.ts'
+import { getDataLocale } from '../data-loader.ts'
 import { registerIpcHandlers } from './ipc-handlers.ts'
 import {
     applyAugmentSidePanelWindowLayout,
@@ -140,6 +141,7 @@ let lastInProgressInsightChampionId = null
 let lastInProgressChampionRecoveryAttemptAt = 0
 let inProgressChampionRecoveryInFlight = false
 let champSelectSnapshotPollInFlight = false
+let itemSetPreloadLocale = null
 let itemSetPreloadGeneration = 0
 let itemSetPreloadActiveCount = 0
 let itemSetPreloadQueue = []
@@ -593,6 +595,14 @@ function isAramItemSetAutoApplyEnabled() {
     return store.get(ITEM_SET_AUTO_APPLY_KEY) !== false
 }
 
+function resetItemSetPreloads() {
+    itemSetPreloadLocale = getDataLocale()
+    itemSetPreloadGeneration += 1
+    itemSetPreloadQueue = []
+    itemSetPreloadDataByChampionId.clear()
+    lastAutoAppliedItemSetChampionId = null
+}
+
 function resetChampSelectItemSetState(reason) {
     lastChampSelectInsightChampionId = null
     lastInProgressInsightChampionId = null
@@ -600,9 +610,7 @@ function resetChampSelectItemSetState(reason) {
     pendingAutoApplyChampionId = null
     pendingAutoApplyReason = null
     champSelectSnapshotPollInFlight = false
-    itemSetPreloadGeneration += 1
-    itemSetPreloadQueue = []
-    itemSetPreloadDataByChampionId.clear()
+    resetItemSetPreloads()
     logger.debug('[item-set] champ-select item set state reset', { reason })
 }
 
@@ -658,9 +666,10 @@ async function preloadChampSelectItemSetData(championId, reason, generation) {
 
     try {
         const { loadChampionBuild, loadChampionName } = await import('../data-loader.ts')
+        const locale = itemSetPreloadLocale
         const [build, championName] = await Promise.all([
-            loadChampionBuild(championId),
-            loadChampionName(championId),
+            loadChampionBuild(championId, locale),
+            loadChampionName(championId, locale),
         ])
 
         if (generation !== itemSetPreloadGeneration) {
@@ -782,6 +791,8 @@ async function pollChampSelectSnapshot(lcuService, reason, forceShow = false) {
         const championChanged = !!championId && championId !== lastChampSelectInsightChampionId
         const shouldShowEmpty = forceShow && !championId && lastChampSelectInsightChampionId == null
 
+        const localeChanged = itemSetPreloadLocale !== getDataLocale()
+        if (localeChanged) resetItemSetPreloads()
         preloadAramItemSetDataForChampSelect(snapshot, reason)
 
         if (championChanged || shouldShowEmpty) {
@@ -789,9 +800,10 @@ async function pollChampSelectSnapshot(lcuService, reason, forceShow = false) {
             await showChampionInsightSnapshot(snapshot, reason)
         }
 
-        if (championChanged) {
-            logger.info('[item-set] champ-select current champion changed', {
+        if (championChanged || (championId && localeChanged)) {
+            logger.info('[item-set] champ-select champion or locale changed', {
                 championId,
+                locale: itemSetPreloadLocale,
                 reason,
                 snapshotStatus: snapshot?.status || 'unavailable',
             })
@@ -988,6 +1000,8 @@ async function autoApplyAramItemSetForChampion(championId, reason) {
 
     try {
         const { installAramItemSetForChampion } = await import('../services/item-sets/item-set-installer.ts')
+        const generation = itemSetPreloadGeneration
+        if (itemSetPreloadLocale !== getDataLocale()) return
         const preloadedItemSetData = itemSetPreloadDataByChampionId.get(normalizedChampionId)
         const result = await installAramItemSetForChampion({
             championId: normalizedChampionId,
@@ -995,6 +1009,7 @@ async function autoApplyAramItemSetForChampion(championId, reason) {
             championName: preloadedItemSetData?.championName || null,
         })
 
+        if (generation !== itemSetPreloadGeneration || itemSetPreloadLocale !== getDataLocale()) return
         if (result?.success) {
             lastAutoAppliedItemSetChampionId = normalizedChampionId
         }
@@ -1254,14 +1269,12 @@ async function initGameFlowMonitor() {
                 // 状态机只决定阶段入口效果，Electron/LCU 副作用仍由主进程执行。
                 switch (transition.entryEffect) {
                     case 'RESET_IDLE_SERVICES':
-                        lastAutoAppliedItemSetChampionId = null
                         resetChampSelectItemSetState(`LCU phase ${currentPhase}`)
                         stopAutoScreenshotForGame(`LCU phase ${currentPhase}`)
                         break
                     case 'ENTER_CHAMP_SELECT':
                         logger.info('进入选人阶段 - 暂停游戏内海克斯 OCR')
                         resetPostGameShareSnapshot('LCU phase ChampSelect')
-                        lastAutoAppliedItemSetChampionId = null
                         resetChampSelectItemSetState(`LCU phase ${phase}`)
                         notifyAllWindows('champ-select-start', {})
                         stopAutoScreenshotForGame('LCU phase ChampSelect')

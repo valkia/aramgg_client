@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   phase: vi.fn(),
   live: vi.fn(),
   snapshot: vi.fn(),
+  syncItemSets: vi.fn(),
   subscribe: vi.fn(),
   createMain: vi.fn(),
   ensurePopup: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({ getLCUServiceInst
   getAuthToken: async () => mocks.active ? { url: 'https://127.0.0.1:2999' } : null,
   getUrl: () => 'https://127.0.0.1:2999', isActive: () => mocks.active,
   getGameflowPhase: mocks.phase, getChampSelectSnapshot: mocks.snapshot,
+  syncItemSets: mocks.syncItemSets,
   getLiveClientAllGameData: mocks.live,
   getReadOnlyJsonEndpoint: async () => null,
   subscribeGameflowPhase: mocks.subscribe,
@@ -71,7 +73,8 @@ vi.mock('../../src/main/app-update-service.ts', () => ({
 }))
 vi.mock('../../src/main/services/analytics-service.ts', () => ({ initAnalyticsService: vi.fn(async () => {}), markAnalyticsAppCleanExit: vi.fn() }))
 vi.mock('../../src/main/services/aram/bench-recommendation.ts', () => ({
-  collectAramCandidateChampionIds: () => [], getAramBenchRecommendation: () => ({}),
+  collectAramCandidateChampionIds: (snapshot: { selfChampionId: number }) => [snapshot.selfChampionId],
+  getAramBenchRecommendation: () => ({}),
 }))
 vi.mock('../../src/main/services/post-game-share.ts', () => ({
   resetPostGameShareSnapshot: vi.fn(), capturePostGameShareSnapshot: vi.fn(async () => {}),
@@ -334,6 +337,35 @@ describe('main-process monitoring ownership', () => {
     expect(mocks.ensurePopup).toHaveBeenCalledTimes(2)
     expect(mocks.popup.webContents.send).toHaveBeenCalledOnce()
     expect(mocks.logError).not.toHaveBeenCalled()
+  })
+
+  it('选人时切换语言，重用当前英雄但不沿用旧语言的预加载名称，关闭自动配置后不写入', async () => {
+    const loader = await import('../../src/main/data-loader.ts')
+    vi.spyOn(loader, 'loadChampionName').mockImplementation(async (_, locale) => ({
+      nameCN: locale === 'ko-KR' ? '애쉬' : '艾希', nameEN: 'Ashe',
+    }))
+    vi.spyOn(loader, 'loadChampionBuild').mockResolvedValue({ builds: [{
+      tags: { mode: 'ARAM Mayhem' }, coreItems: [{ itemIds: [3031], pickRate: 0.7 }],
+    }] })
+    mocks.store.set('itemSets.autoApplyAram', true)
+    mocks.syncItemSets.mockResolvedValue({ success: true, method: 'put' })
+    mocks.phase.mockResolvedValue('ChampSelect')
+    await start()
+    await vi.dynamicImportSettled()
+    expect(mocks.syncItemSets.mock.calls[0][0][0].title).toBe('ARAMGG 艾希')
+
+    loader.setDataLocale('ko-KR')
+    await vi.advanceTimersByTimeAsync(3000)
+    await vi.dynamicImportSettled()
+    expect(mocks.syncItemSets.mock.calls[1][0][0]).toMatchObject({
+      uid: 'aramgg-aram-current', title: 'ARAMGG 애쉬', blocks: [{ type: '핵심 아이템 ① · 선택률 70.0%' }],
+    })
+    mocks.store.set('itemSets.autoApplyAram', false)
+    loader.setDataLocale('zh-TW')
+    await vi.advanceTimersByTimeAsync(3000)
+    await vi.dynamicImportSettled()
+    expect(mocks.syncItemSets).toHaveBeenCalledTimes(2)
+    expect(mocks.popup.webContents.send).toHaveBeenCalledOnce()
   })
 
   it('does not overlap slow gameflow polling requests', async () => {
