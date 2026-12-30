@@ -6,11 +6,11 @@ import type {
   LiveAdvisorSnapshotSource,
 } from '../../../shared/live-advisor-types.ts'
 import { MAX_LIVE_ADVISOR_OWNED_AUGMENTS } from '../../../shared/live-advisor-types.ts'
+import { counterEffect } from '../../../shared/owned-items.ts'
 import {
   buildChampionLookup,
   extractPlayerItemIds,
   extractPlayerKills,
-  findLocalPlayerIndex,
   formatChampionLabel,
   inferAdvantage,
   inferPhase,
@@ -20,6 +20,7 @@ import {
   uniquePositiveInts,
 } from './helpers/snapshot-helpers.ts'
 import { resolveSamplePresetConfig } from './sample-presets.ts'
+import { resolveLivePlayer } from '../live-player.ts'
 
 export type { RosterChampionEntry }
 
@@ -34,7 +35,58 @@ export interface LiveSnapshotDiagnostics {
   unresolvedRawChampions: string[]
 }
 
-const IGNORED_ENEMY_ITEM_IDS = new Set([2052, 220013, 3340, 3363, 3364])
+function readInventory(players: Record<string, unknown>[], index: number) {
+  const local = players[index]
+  const team = String(local.team ?? '').trim().toUpperCase()
+  const inventory = {
+    itemIds: extractPlayerItemIds(local),
+    alliesWithAntiHeal: 0, alliesWithThorns: 0, alliesWithShieldBreak: 0,
+  }
+  if (!team) return inventory
+  for (const player of players) {
+    if (player === local || String(player.team ?? '').trim().toUpperCase() !== team) continue
+    const effects = extractPlayerItemIds(player).map(counterEffect)
+    if (effects.includes('antiHeal')) inventory.alliesWithAntiHeal++
+    else if (effects.includes('thorns')) inventory.alliesWithThorns++
+    if (effects.includes('shieldBreak')) inventory.alliesWithShieldBreak++
+  }
+  return inventory
+}
+
+function currentGold(player: Record<string, unknown>): number | null {
+  const value = player.currentGold
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
+  const gold = Number(value)
+  return Number.isFinite(gold) && gold >= 0 ? Math.floor(gold) : null
+}
+
+function liveCombatStats(player: Record<string, unknown>) {
+  if (!isRecord(player.championStats)) return {}
+  const { critChance, abilityHaste } = player.championStats
+  return {
+    ...(typeof critChance === 'number' && critChance >= 0 && critChance <= 100
+      ? { critChancePercent: critChance <= 1 ? critChance * 100 : critChance } : {}),
+    ...(typeof abilityHaste === 'number' && abilityHaste >= 0 && abilityHaste <= 1000
+      ? { abilityHaste } : {}),
+  }
+}
+
+// 只在本场内沿用首轮观测。换英雄、时间倒退或恢复时已有选卡，均不从新候选补猜首轮。
+export function withOpeningOffer(snapshot: LiveAdvisorMatchSnapshot, previous?: LiveAdvisorMatchSnapshot | null) {
+  const { request, summary } = snapshot
+  const prior = previous?.request.gameState?.openingAugmentIds
+  if (prior && snapshot.source === 'live-client' && previous?.summary.myChampionId === summary.myChampionId &&
+      summary.gameTimeSeconds != null && previous.summary.gameTimeSeconds != null &&
+      summary.gameTimeSeconds >= previous.summary.gameTimeSeconds) {
+    return { ...snapshot, request: { ...request, gameState: { ...request.gameState, openingAugmentIds: prior } } }
+  }
+  if (request.myAugments?.length && request.gameState?.openingAugmentIds) {
+    const gameState = { ...request.gameState }
+    delete gameState.openingAugmentIds
+    return { ...snapshot, request: { ...request, gameState } }
+  }
+  return snapshot
+}
 
 // 兼容性假设：若 2999 在本人 activePlayer 上提供 myAugments，按已选 ID 列表读取。
 // 不扫描其他玩家、装备或候选。缺失或格式不符时仍保留客户端已确认的选择。
@@ -47,10 +99,12 @@ function ownedAugments(local: unknown, activePlayer: Record<string, unknown>): n
 export function readLiveAdvisorPlayer(data: unknown, localAugments?: number[]) {
   if (!isRecord(data) || !isRecord(data.gameData) || data.gameData.gameMode !== 'KIWI' || !isRecord(data.activePlayer)) return null
   const players = Array.isArray(data.allPlayers) ? data.allPlayers.filter(isRecord) : []
-  const player = players[findLocalPlayerIndex(players, data.activePlayer)]
+  const { index } = resolveLivePlayer(players, data.activePlayer)
+  const player = players[index]
   const time = data.gameData.gameTime
   if (!player || typeof time !== 'number' || !Number.isFinite(time) || time < 0) return null
   const score = isRecord(player.scores) ? player.scores : {}
+  const inventory = readInventory(players, index)
   const stat = (key: string) => typeof score[key] === 'number' && Number.isSafeInteger(score[key]) && score[key] >= 0 ? score[key] : null
   return {
     gameTimeSeconds: Math.floor(time),
@@ -58,26 +112,11 @@ export function readLiveAdvisorPlayer(data: unknown, localAugments?: number[]) {
     kills: stat('kills'),
     deaths: stat('deaths'),
     assists: stat('assists'),
-    itemIds: uniquePositiveInts(extractPlayerItemIds(player), 12),
+    itemIds: inventory.itemIds,
+    inventory,
+    gold: currentGold(data.activePlayer),
     myAugments: ownedAugments(localAugments, data.activePlayer),
   }
-}
-
-function resolveLocalPlayer(
-  allPlayers: Record<string, unknown>[],
-  activePlayer: Record<string, unknown>,
-  lookup: ReturnType<typeof buildChampionLookup>,
-  fallbackChampionId?: number | null,
-): { index: number; matchedBy: LiveSnapshotDiagnostics['matchedLocalBy'] } {
-  const index = findLocalPlayerIndex(allPlayers, activePlayer)
-  if (index >= 0) return { index, matchedBy: 'identity' }
-  if (fallbackChampionId) {
-    const byFallback = allPlayers.findIndex(
-      (player) => resolveChampionEntry(player, lookup)?.championId === fallbackChampionId,
-    )
-    if (byFallback >= 0) return { index: byFallback, matchedBy: 'fallback-champion' }
-  }
-  return { index: -1, matchedBy: 'none' }
 }
 
 /**
@@ -106,7 +145,9 @@ export function buildSnapshotWithDiagnostics(params: {
   if (allPlayers.length === 0) return { snapshot: null, diagnostics }
 
   const lookup = buildChampionLookup(params.roster)
-  const { index: localIndex, matchedBy } = resolveLocalPlayer(allPlayers, activePlayer, lookup, params.fallbackChampionId)
+  const { index: localIndex, matchedBy } = resolveLivePlayer(allPlayers, activePlayer, {
+    fallback: player => Boolean(params.fallbackChampionId) && resolveChampionEntry(player, lookup)?.championId === params.fallbackChampionId,
+  })
   diagnostics.matchedLocalBy = matchedBy
   if (localIndex < 0) return { snapshot: null, diagnostics }
 
@@ -139,20 +180,24 @@ export function buildSnapshotWithDiagnostics(params: {
       if (raw) diagnostics.unresolvedRawChampions.push(raw)
     }
     if (!isAlly) {
-      enemyRawItems.push(...extractPlayerItemIds(player).filter((id) => !IGNORED_ENEMY_ITEM_IDS.has(id)))
+      enemyRawItems.push(...extractPlayerItemIds(player))
     }
   })
 
-  const myItems = uniquePositiveInts(extractPlayerItemIds(localPlayer), 12)
+  const inventory = readInventory(allPlayers, localIndex)
+  const myItems = uniquePositiveInts(inventory.itemIds, 12)
   const enemyKeyItems = uniquePositiveInts(enemyRawItems, 30)
   const allyChampions = uniquePositiveInts(allyIds, 4)
   const enemyChampions = uniquePositiveInts(enemyIds, 5)
   const myAugments = ownedAugments(params.augmentState?.myAugments, activePlayer)
   const candidateAugments = uniquePositiveInts(params.augmentState?.candidateAugments ?? [], 4)
-  const rawGold = Number(activePlayer.currentGold)
-  const gold = Number.isFinite(rawGold) && rawGold >= 0 ? Math.floor(rawGold) : null
-  const rawTime = Number(gameData.gameTime)
-  const gameTimeSeconds = Number.isFinite(rawTime) && rawTime >= 0 ? Math.floor(rawTime) : null
+  const gold = currentGold(activePlayer)
+  const rawTime = gameData.gameTime
+  const gameTimeSeconds = typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0 ? Math.floor(rawTime) : null
+  const level = activePlayer.level ?? localPlayer.level
+  const firstOffer = gameData.gameMode === 'KIWI' && gameTimeSeconds !== null && gameTimeSeconds <= 90 &&
+    (level == null || (typeof level === 'number' && level > 0 && level <= 3)) &&
+    !myAugments.length && candidateAugments.length >= 2
   const killsDiff = myTeam ? allyKills - enemyKills : null
   const request: LiveAdvisorRequestInput = {
     myChampion: myChampionId,
@@ -165,6 +210,8 @@ export function buildSnapshotWithDiagnostics(params: {
     ...(gold !== null ? { gold } : {}),
     gameState: {
       ...(gameTimeSeconds !== null ? { gameTimeSeconds } : {}),
+      ...liveCombatStats(activePlayer),
+      ...(firstOffer ? { openingAugmentIds: candidateAugments } : {}),
       phase: inferPhase(gameTimeSeconds, myAugments.length),
       advantage: inferAdvantage(killsDiff),
       ...(killsDiff !== null ? { killsDiff } : {}),
@@ -178,6 +225,7 @@ export function buildSnapshotWithDiagnostics(params: {
       capturedAt: params.now ?? Date.now(),
       locale: params.locale,
       request,
+      inventory,
       summary: {
         myChampionId, myChampionName: formatChampionLabel(myEntry), allyCount: allyChampions.length,
         enemyCount: enemyChampions.length, myItemCount: myItems.length, enemyItemCount: enemyKeyItems.length,

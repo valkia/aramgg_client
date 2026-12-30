@@ -2,6 +2,7 @@ import { net } from 'electron'
 import logger from '../modules/logger.ts'
 import type LCUService from './lcu/lcu-service.ts'
 import { getLocalizedAssetText } from './match-history/asset-labels.ts'
+import { collectIdentityCandidates, matchIdentity } from './live-player.ts'
 import {
   getChampionAugmentStats,
   getDataLocale,
@@ -60,6 +61,8 @@ export type PostGameSharePosterData = {
   stats: PostGameShareStatBlock
   augments: PostGameShareAugment[]
   items: { id: number; name: string; iconUrl: string; imageDataUrl: string | null }[]
+  /** Present only when the scoreboard supplied equipment, including an explicit empty inventory. */
+  finalItemIds?: number[]
   sources: string[]
   updatedAt: number
 }
@@ -85,6 +88,7 @@ type PostGameShareSnapshot = {
   stats: PostGameShareStatBlock
   augments: SnapshotAugment[]
   itemIds: number[]
+  finalItemIds?: number[]
   identityCandidates: string[]
   sources: string[]
   updatedAt: number
@@ -196,13 +200,6 @@ function isRecord(value: unknown): value is AnyRecord {
 
 function normalizeKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
-function normalizeIdentityText(value: unknown): string {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/\s+/g, '')
-    .trim()
 }
 
 function normalizeChampionLookupText(value: unknown): string {
@@ -467,35 +464,6 @@ function readItemSlots(player: AnyRecord): number[] | undefined {
   return slots.length ? slots.filter(Boolean) : undefined
 }
 
-function collectIdentityCandidates(value: unknown): string[] {
-  if (!isRecord(value)) return []
-  const ids = new Set<string>()
-  const add = (kind: string, raw: unknown) => {
-    const normalized = normalizeIdentityText(raw)
-    if (normalized && normalized !== '0') ids.add(kind + ':' + normalized)
-  }
-  add('puuid', value.puuid)
-  add('summoner', value.summonerId)
-  const name = value.riotIdGameName || value.gameName || value.summonerName
-  const tag = value.riotIdTagLine || value.tagLine
-  if (name && tag) add('riot', name + '#' + tag)
-  for (const field of [value.riotId, name, value.summonerName, value.displayName, value.internalName]) {
-    if (typeof field !== 'string') continue
-    if (field.includes('#')) add('riot', field)
-    add('name', field.split('#')[0])
-  }
-  return [...ids]
-}
-
-// Bare names can collide. A conflicting stable identifier must override a matching name.
-function matchIdentity(candidate: string[], known: string[]): number {
-  for (const prefix of ['puuid:', 'summoner:', 'riot:']) {
-    const id = candidate.find(item => item.startsWith(prefix))
-    if (id && known.some(item => item.startsWith(prefix))) return known.includes(id) ? 2 : -1
-  }
-  return candidate.some(id => known.includes(id)) ? 1 : 0
-}
-
 function getGameId(value: unknown): number | null {
   return isRecord(value) ? toPositiveInteger(value.gameId ?? value.gameData?.gameId) : null
 }
@@ -753,6 +721,8 @@ function mergeSnapshot(currentSnapshot: PostGameShareSnapshot, update: SnapshotU
     stats: mergeStats(currentSnapshot.stats, update.stats),
     augments: mergeAugments(currentSnapshot.augments, update.augments),
     itemIds: update.itemIds ?? currentSnapshot.itemIds,
+    ...(update.itemIds && update.sources?.some(source => source.startsWith('eog:'))
+      ? { finalItemIds: update.itemIds } : {}),
     identityCandidates: [
       ...new Set([
         ...currentSnapshot.identityCandidates,
@@ -1034,6 +1004,7 @@ async function buildPosterData(currentSnapshot: PostGameShareSnapshot, reason: s
       ...augment,
       imageDataUrl: null,
     })),
+    ...(currentSnapshot.finalItemIds ? { finalItemIds: currentSnapshot.finalItemIds } : {}),
     sources: currentSnapshot.sources,
     updatedAt: currentSnapshot.updatedAt,
   }

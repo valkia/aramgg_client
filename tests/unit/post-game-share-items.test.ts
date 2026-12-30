@@ -61,6 +61,7 @@ describe('post-game equipment', () => {
     await capturePostGameShareSnapshot(client(liveGame), 'live')
     const { data } = await preparePostGameSharePosterData(client(null, { localPlayer: player }), 'end')
     expect(data.items.map(item => item.id)).toEqual([3006, 1036, 1036])
+    expect(data.finalItemIds).toBeUndefined()
     expect(data.items[0]).toMatchObject({ name: 'Local 3006', imageDataUrl: 'data:image/png;base64,AQI=' })
     expect(loadItems).toHaveBeenCalledWith('zh-MY')
     expect(fetchImage.mock.calls.some(([url]) => url.includes('untrusted.invalid'))).toBe(false)
@@ -73,6 +74,7 @@ describe('post-game equipment', () => {
     const end = { teams: [{ players: [opponent, { ...player, isLocalPlayer: true, items: [3031, 0, 999999, 3072, 0, 3006, 3340] }] }] }
     const { data } = await preparePostGameSharePosterData(client(liveGame, end), 'end')
     expect(data.items.map(item => item.id)).toEqual([3031, 3072, 3006])
+    expect(data.finalItemIds).toEqual([3031, 999999, 3072, 3006])
     expect(data.items[0]).toMatchObject({ name: 'Local 3031', imageDataUrl: null })
     expect(fetchImage.mock.calls.some(([url]) => url.includes('untrusted.invalid'))).toBe(false)
   })
@@ -88,6 +90,7 @@ describe('post-game equipment', () => {
     const end = { localPlayer: { ...player, items: [0, 0, 0, 0, 0, 0, 3340] } }
     const { data } = await preparePostGameSharePosterData(client(liveGame, end), 'end')
     expect(data.items).toEqual([])
+    expect(data.finalItemIds).toEqual([])
   })
 
   it('fills in missing end-of-game slots without replacing the primary score', async () => {

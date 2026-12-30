@@ -66,34 +66,25 @@ export function resolveChampionEntry(
   )
 }
 
-export function collectPlayerIdentityTokens(record: Record<string, unknown>): Set<string> {
-  const tokens = new Set<string>()
-  for (const key of ['riotId', 'riotIdGameName', 'summonerName']) {
-    const value = normalizeToken(record[key])
-    if (value) tokens.add(value)
-  }
-  return tokens
-}
+export { collectPlayerIdentityTokens } from '../../live-player.ts'
 
-export function findLocalPlayerIndex(allPlayers: Record<string, unknown>[], activePlayer: Record<string, unknown>): number {
-  const activeTokens = collectPlayerIdentityTokens(activePlayer)
-  if (activeTokens.size === 0) return -1
-  return allPlayers.findIndex((player) => {
-    const playerTokens = collectPlayerIdentityTokens(player)
-    for (const token of activeTokens) {
-      if (playerTokens.has(token)) return true
-    }
-    return false
-  })
-}
+const NON_EQUIPMENT = new Set([2052, 220013, 3340, 3363, 3364])
 
 export function extractPlayerItemIds(player: Record<string, unknown>): number[] {
   const items = Array.isArray(player.items) ? player.items : []
   const ids: number[] = []
+  const slots = new Set<number>()
   for (const item of items) {
     if (!isRecord(item)) continue
     const id = Number(item.itemID ?? item.id)
-    if (Number.isSafeInteger(id) && id > 0) ids.push(id)
+    if (!Number.isSafeInteger(id) || id <= 0 || NON_EQUIPMENT.has(id)) continue
+    if (item.slot != null) {
+      const slot = Number(item.slot)
+      if (!Number.isInteger(slot) || slot < 0 || slot >= 6 || slots.has(slot)) continue
+      slots.add(slot)
+    }
+    ids.push(id)
+    if (ids.length === 6) break
   }
   return ids
 }

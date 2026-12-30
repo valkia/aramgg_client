@@ -4,6 +4,7 @@ import { showCurrentChampionGuide } from './champion-guide.ts'
 import { startTabGuideMonitor, stopTabGuideMonitor } from './tab-champion-guide.ts'
 import { applyLiveAdvisorFinalStats, getLiveAdvisorRecapToken, setLiveAdvisorGameflow } from '../services/live-advisor/session.ts'
 import { readLiveAdvisorPlayer } from '../services/live-advisor/live-snapshot.ts'
+import { resolveLivePlayer } from '../services/live-player.ts'
 import { getLolGameStatus } from '../screenshot.ts'
 import { registerIpcHandlers } from './ipc-handlers.ts'
 import {
@@ -456,13 +457,6 @@ function normalizeChampionId(value) {
     return Number.isFinite(championId) && championId > 0 ? championId : null
 }
 
-function normalizeIdentityText(value) {
-    return String(value || '')
-        .toLowerCase()
-        .replace(/\s+/g, '')
-        .trim()
-}
-
 function normalizeChampionLookupText(value) {
     return String(value || '')
         .toLowerCase()
@@ -539,33 +533,11 @@ async function resolveChampionIdFromLiveClientData(liveClientData, currentSummon
         }
     }
 
-    const currentIdentityCandidates = [
-        currentSummoner?.displayName,
-        currentSummoner?.gameName,
-        currentSummoner?.internalName,
-        currentSummoner?.name,
-        currentSummoner?.puuid,
-        activePlayer?.summonerName,
-        activePlayer?.riotId,
-        activePlayer?.riotIdGameName,
-        activePlayer?.riotIdTagLine ? `${activePlayer?.riotIdGameName || activePlayer?.summonerName || ''}#${activePlayer.riotIdTagLine}` : '',
-    ]
-        .map(normalizeIdentityText)
-        .filter(Boolean)
-
-    const matchedPlayer = allPlayers.find(player => {
-        const playerIdentityCandidates = [
-            player?.summonerName,
-            player?.riotId,
-            player?.riotIdGameName,
-            player?.riotIdTagLine ? `${player?.riotIdGameName || player?.summonerName || ''}#${player.riotIdTagLine}` : '',
-            player?.puuid,
-        ]
-            .map(normalizeIdentityText)
-            .filter(Boolean)
-
-        return playerIdentityCandidates.some(candidate => currentIdentityCandidates.includes(candidate))
-    }) || (allPlayers.length === 1 ? allPlayers[0] : null)
+    const { index } = resolveLivePlayer(allPlayers, activePlayer, {
+        summoner: currentSummoner,
+        fallback: () => allPlayers.length === 1,
+    })
+    const matchedPlayer = allPlayers[index]
 
     const matchedChampionId = normalizeChampionId(matchedPlayer?.championId ?? matchedPlayer?.championID)
     if (matchedChampionId) {

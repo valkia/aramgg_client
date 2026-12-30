@@ -21,6 +21,7 @@ import { summarizeAnalyzeResultForLog, summarizeRequestForLog, summarizeSnapshot
 import {
   buildFallbackMatchSnapshot,
   buildSnapshotWithDiagnostics,
+  withOpeningOffer,
   type RosterChampionEntry,
 } from './live-snapshot.ts'
 
@@ -228,6 +229,7 @@ export async function collectLiveAdvisorSnapshot(options?: {
 export async function analyzeLiveMatch(
   options: LiveAdvisorAnalyzeOptions = {},
   capturedSnapshot?: LiveAdvisorMatchSnapshot,
+  previousSnapshot?: LiveAdvisorMatchSnapshot | null,
 ): Promise<LiveAdvisorAnalyzeResult> {
   const { phase } = getChampionMonitorState()
   const useSampleMatch = options.useSampleMatch === true
@@ -247,11 +249,13 @@ export async function analyzeLiveMatch(
     }
   }
 
-  const snapshot = capturedSnapshot ?? (await collectLiveAdvisorSnapshot({
-    fallbackChampionId: options.fallbackChampionId,
-    useSampleMatch,
-    samplePreset: options.samplePreset,
-  })).data ?? null
+  let snapshot = capturedSnapshot
+  if (!snapshot) {
+    const { data } = await collectLiveAdvisorSnapshot({
+      fallbackChampionId: options.fallbackChampionId, useSampleMatch, samplePreset: options.samplePreset,
+    })
+    if (data) snapshot = withOpeningOffer(data, previousSnapshot)
+  }
   if (requiresLiveSnapshot && snapshot?.source !== 'live-client') {
     logger.warn('[live-advisor] analyze blocked: live snapshot unavailable', { phase, source: snapshot?.source ?? null })
     return { success: false, errorCode: 'live_match_unavailable', ...(snapshot ? { snapshot } : {}) }

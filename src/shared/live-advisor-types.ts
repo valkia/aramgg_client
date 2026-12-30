@@ -28,6 +28,10 @@ export type LiveAdvisorSamplePreset = 'high-heal' | 'heavy-ap-cc' | 'heavy-shiel
 
 export interface LiveAdvisorGameState {
   gameTimeSeconds?: number
+  critChancePercent?: number
+  abilityHaste?: number
+  /** 本场开局同屏识别到的候选，品级由 API 按当期图鉴判断。 */
+  openingAugmentIds?: number[]
   phase?: LiveAdvisorPhase
   advantage?: LiveAdvisorAdvantage
   killsDiff?: number
@@ -54,6 +58,13 @@ export interface LiveAdvisorMatchSnapshot {
   capturedAt: number
   locale: SupportedDataLocale
   request: LiveAdvisorRequestInput
+  /** Local only. Preserve duplicate components without changing the advisor request. */
+  inventory?: {
+    itemIds: number[]
+    alliesWithAntiHeal: number
+    alliesWithThorns: number
+    alliesWithShieldBreak: number
+  }
   summary: {
     myChampionId: number
     myChampionName: string | null
@@ -149,6 +160,7 @@ export interface LiveAdvisorAugmentCandidate {
   stats: {
     rank: number | null
     tier: number | null
+    winRateGroup?: 'prismatic' | 'standard' | 'overall'
     winRatePercent: number | null
     games: number | null
   } | null
