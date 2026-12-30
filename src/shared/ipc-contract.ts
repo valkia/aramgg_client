@@ -5,6 +5,8 @@ import type {
   LiveAdvisorKeyStatus,
   LiveAdvisorKeyStatusResult,
   LiveAdvisorRecap,
+  LiveAdvisorRecapHistory,
+  RecapLimit,
   LiveAdvisorSessionUpdate,
   LiveAdvisorSnapshotResult,
 } from './live-advisor-types.ts'
@@ -20,6 +22,7 @@ export type AppStoreKey =
   | 'championInsight.alwaysOnTop'
   | 'championInsight.tabGuide'
   | 'liveAdvisor.showQuickAdvice'
+  | 'liveAdvisor.autoRequests'
   | 'augments.showTopOverlay'
   | 'augments.showSidePanel'
   | 'postGameShare.autoShow'
@@ -709,6 +712,9 @@ export interface ElectronAPI {
     getSession(): Promise<LiveAdvisorSessionUpdate>
     refreshQuota(): Promise<OperationResult>
     getRecap(): Promise<LiveAdvisorRecap | null>
+    getRecapHistory(): Promise<LiveAdvisorRecapHistory>
+    setRecapLimit(limit: RecapLimit, expected: number[]): Promise<OperationResult>
+    clearRecaps(expected: number[]): Promise<OperationResult>
     deleteRecap(endedAt: number): Promise<OperationResult>
     analyze(options?: LiveAdvisorAnalyzeOptions): Promise<LiveAdvisorAnalyzeResult>
     reportDisplay(id: string, status: 'visible' | 'closed'): Promise<void>

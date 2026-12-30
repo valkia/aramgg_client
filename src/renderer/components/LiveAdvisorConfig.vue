@@ -15,7 +15,7 @@
 
     <div class="card-content flex flex-col gap-2">
       <p class="m-0 text-xs leading-relaxed text-[var(--lol-text)]">
-        {{ status.configured ? t('liveAdvisor.whenShown') : t('liveAdvisor.subtitle') }}
+        {{ status.configured ? t(preferences.autoRequests ? 'liveAdvisor.whenShown' : 'liveAdvisor.manualOnly') : t('liveAdvisor.subtitle') }}
       </p>
       <div class="flex flex-wrap items-center gap-2">
         <button
@@ -32,8 +32,12 @@
           {{ t('liveAdvisor.freePreview') }}
         </button>
       </div>
-      <label v-if="status.configured" class="flex items-center gap-2 text-[11px] text-[var(--lol-text)]">
-        <input type="checkbox" class="accent-[#c29c6d]" :checked="showQuickAdvice" :disabled="savingPreference" @change="toggleAdvice" />
+      <label class="flex items-center gap-2 text-[11px] text-[var(--lol-text)]">
+        <input type="checkbox" class="accent-[#c29c6d]" :checked="preferences.autoRequests" :disabled="savingPreference" @change="togglePreference('autoRequests', $event)" />
+        {{ t('liveAdvisor.autoRequests') }}
+      </label>
+      <label v-if="status.configured && preferences.autoRequests" class="flex items-center gap-2 text-[11px] text-[var(--lol-text)]">
+        <input type="checkbox" class="accent-[#c29c6d]" :checked="preferences.showQuickAdvice" :disabled="savingPreference" @change="togglePreference('showQuickAdvice', $event)" />
         {{ t('liveAdvisor.autoDisplay') }}
       </label>
       <p
@@ -132,7 +136,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
 import { ExternalLink, Eye, KeyRound, RefreshCw, ShieldCheck, Sparkles, Trash2, Zap } from 'lucide-vue-next'
@@ -154,7 +158,7 @@ const editingKey = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const quotaPaused = ref(false)
-const showQuickAdvice = ref(true)
+const preferences = reactive({ autoRequests: true, showQuickAdvice: true })
 const savingPreference = ref(false)
 const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 
@@ -196,15 +200,15 @@ async function previewAdvice() {
   }
 }
 
-async function toggleAdvice(event: Event) {
+async function togglePreference(key: keyof typeof preferences, event: Event) {
   const input = event.target as HTMLInputElement
   const enabled = input.checked
   savingPreference.value = true
   try {
-    await electronAPI.store.set('liveAdvisor.showQuickAdvice', enabled)
-    showQuickAdvice.value = enabled
+    await electronAPI.store.set(`liveAdvisor.${key}`, enabled)
+    preferences[key] = enabled
   } catch {
-    input.checked = showQuickAdvice.value
+    input.checked = preferences[key]
     feedback.value = { type: 'error', message: t('liveAdvisor.preferenceFailed') }
   } finally {
     savingPreference.value = false
@@ -292,8 +296,11 @@ onMounted(() => {
   void refreshStatus()
   if (hasElectronAPI() && window.electronAPI?.store) {
     savingPreference.value = true
-    void electronAPI.store.get('liveAdvisor.showQuickAdvice')
-      .then(value => { showQuickAdvice.value = value !== false })
+    void Promise.all([electronAPI.store.get('liveAdvisor.autoRequests'), electronAPI.store.get('liveAdvisor.showQuickAdvice')])
+      .then(([auto, show]) => {
+        preferences.autoRequests = auto !== false
+        preferences.showQuickAdvice = show !== false
+      })
       .catch(() => { feedback.value = { type: 'error', message: t('liveAdvisor.preferenceFailed') } })
       .finally(() => { savingPreference.value = false })
   }

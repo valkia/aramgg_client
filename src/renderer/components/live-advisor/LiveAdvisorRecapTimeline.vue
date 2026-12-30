@@ -120,6 +120,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { LiveAdvisorRecap, LiveAdvisorRecapDecision } from '../../../shared/live-advisor-types.ts'
+import { itemFamily } from '../../../shared/owned-items.ts'
 import { getItemIconUrl } from '../../service/cdn'
 
 const props = defineProps<{
@@ -144,8 +145,11 @@ const entries = computed(() => props.decisions.map(decision => {
     const matched = advisedId != null ? advisedId === decision.pickedAugmentId : picked === decision.augment.name
     verdict = matched ? 'adopted' : 'diverged'
     badgeLabel = matched ? t('liveAdvisor.recap.statusAdopted') : t('liveAdvisor.recap.statusSwitched', { name: picked })
+  } else if (decision.item?.observedAtSeconds != null) {
+    verdict = 'adopted'
+    badgeLabel = t('liveAdvisor.recap.observedItem', { time: gameClock(decision.item.observedAtSeconds) })
   } else if (decision.item?.id != null && props.itemIds.length > 0) {
-    const built = props.itemIds.includes(decision.item.id)
+    const built = props.itemIds.map(itemFamily).includes(itemFamily(decision.item.id))
     verdict = built ? 'adopted' : 'diverged'
     badgeLabel = built ? t('liveAdvisor.recap.statusBuilt') : t('liveAdvisor.recap.statusNotBuilt')
   }

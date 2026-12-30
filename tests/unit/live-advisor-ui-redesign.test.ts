@@ -5,11 +5,15 @@ import { createI18n } from 'vue-i18n'
 import LiveAdvisorPanel from '../../src/renderer/components/LiveAdvisorPanel.vue'
 import LiveAdvisorConfig from '../../src/renderer/components/LiveAdvisorConfig.vue'
 import LiveAdvisorRecap from '../../src/renderer/components/LiveAdvisorRecap.vue'
+import Select from '../../src/renderer/components/ui/select/Select.vue'
 import { messages } from '../../src/renderer/i18n/messages.ts'
 
 const mocks = vi.hoisted(() => ({
   listeners: new Map<string, Set<(value: unknown) => void>>(),
   getRecap: vi.fn(),
+  getRecapHistory: vi.fn(),
+  clearRecaps: vi.fn(),
+  setRecapLimit: vi.fn(),
   deleteRecap: vi.fn(),
   getKeyStatus: vi.fn(),
   getMatchSnapshot: vi.fn(),
@@ -26,7 +30,7 @@ vi.mock('../../src/renderer/native/electron-api.ts', () => ({
   electronAPI: {
     shell: { openExternal: mocks.openExternal },
     diagnostics: { testShowQuickGuide: mocks.preview },
-    store: { get: async () => false, set: mocks.savePreference },
+    store: { get: async (key: string) => key === 'liveAdvisor.showQuickAdvice' ? false : undefined, set: mocks.savePreference },
     events: {
       on: (channel: string, listener: (value: unknown) => void) => {
         if (!mocks.listeners.has(channel)) mocks.listeners.set(channel, new Set())
@@ -37,6 +41,9 @@ vi.mock('../../src/renderer/native/electron-api.ts', () => ({
     liveAdvisor: {
       analyze: mocks.analyze,
       getRecap: mocks.getRecap,
+      getRecapHistory: mocks.getRecapHistory,
+      clearRecaps: mocks.clearRecaps,
+      setRecapLimit: mocks.setRecapLimit,
       deleteRecap: mocks.deleteRecap,
       getKeyStatus: mocks.getKeyStatus,
       getMatchSnapshot: mocks.getMatchSnapshot,
@@ -68,6 +75,53 @@ function makeI18n() {
 }
 
 describe('live advisor UI redesign & tier augment targets', () => {
+  it('browses saved matches without jumping on updates and confirms irreversible history changes', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getRecap: mocks.getRecap, getRecapHistory: mocks.getRecapHistory } })
+    const makeEntry = (endedAt: number) => ({
+      endedAt, championName: 'Hero ' + endedAt, championId: 119, outcome: endedAt === 2 ? 'victory' : 'unknown',
+      durationSeconds: 900, itemIds: [2052, 220013, 3031, 3031, 3072], augments: [], decisions: [], timeline: [],
+    })
+    const entries = [makeEntry(2), makeEntry(1)]
+    mocks.getRecapHistory.mockImplementation(async () => ({ entries: [...entries], limit: 20 }))
+    wrapper = mount(LiveAdvisorRecap, { global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.get('summary').text()).toContain('Hero 2')
+    expect(wrapper.text()).toContain('最近 2 局 · 1 胜 0 负')
+    expect(wrapper.findAll('img[alt=""]')).toHaveLength(3)
+    const selects = () => wrapper!.findAllComponents(Select)
+    selects()[0].vm.$emit('update:modelValue', 1)
+    await flushPromises()
+    expect(wrapper.get('summary').text()).toContain('Hero 1')
+    selects()[1].vm.$emit('update:modelValue', 1)
+    await flushPromises()
+    expect(wrapper.text()).toContain('将删除最早的 1 局')
+    expect(mocks.setRecapLimit).not.toHaveBeenCalled()
+    entries.unshift(makeEntry(3))
+    for (const cb of mocks.listeners.get('live-advisor-recap-ready')!) cb(entries[0])
+    await flushPromises()
+    expect(wrapper.get('summary').text()).toContain('Hero 1')
+    expect(wrapper.find('[data-action="confirm"]').exists()).toBe(false)
+    mocks.deleteRecap.mockImplementationOnce(async () => { entries.pop(); return { success: true } })
+    await wrapper.get('[data-action="delete"]').trigger('click')
+    await flushPromises()
+    expect(mocks.deleteRecap).toHaveBeenCalledWith(1)
+    expect(wrapper.get('summary').text()).toContain('Hero 3')
+    await wrapper.get('[data-action="clear"]').trigger('click')
+    await wrapper.get('[data-action="cancel"]').trigger('click')
+    expect(mocks.clearRecaps).not.toHaveBeenCalled()
+    await wrapper.get('[data-action="clear"]').trigger('click')
+    mocks.clearRecaps.mockImplementationOnce(async ids => {
+      const received = structuredClone(ids)
+      if (received.length === entries.length) entries.splice(0)
+      return { success: true }
+    })
+    await wrapper.get('[data-action="confirm"]').trigger('click')
+    await flushPromises()
+    expect(mocks.clearRecaps).toHaveBeenCalledWith([3, 2])
+    expect(wrapper.text()).toContain('暂无已采集的对局')
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('选中命运之武器时突出触发原因并保留紧急出装理由，之后阵亡不再标记 compact=%s', async compact => {
     vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
     mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true } })
@@ -119,10 +173,31 @@ describe('live advisor UI redesign & tier augment targets', () => {
     mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, apiOrigin: 'https://data.dtodo.cn' } })
     wrapper = mount(LiveAdvisorConfig, { global: { plugins: [makeI18n()] } })
     await flushPromises()
-    const toggle = wrapper.get('input[type=checkbox]')
+    const toggle = wrapper.findAll('input[type=checkbox]')[1]
     expect((toggle.element as HTMLInputElement).checked).toBe(false)
     await toggle.setValue(true)
     expect(mocks.savePreference).toHaveBeenCalledExactlyOnceWith('liveAdvisor.showQuickAdvice', true)
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+
+  it('关闭自动分析会保留 Key 和手动分析，写入失败恢复复选框', async () => {
+    vi.stubGlobal('electronAPI', { store: {}, liveAdvisor: {} })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true, maskedKey: 'hx_live_****' } })
+    wrapper = mount(LiveAdvisorConfig, { global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    const toggle = wrapper.get<HTMLInputElement>('input[type=checkbox]')
+    expect(toggle.element.checked).toBe(true)
+    await toggle.setValue(false)
+    await flushPromises()
+    expect(mocks.savePreference).toHaveBeenCalledExactlyOnceWith('liveAdvisor.autoRequests', false)
+    expect(wrapper.text()).toContain('手动分析')
+    expect(wrapper.text()).toContain('hx_live_****')
+    expect(wrapper.text()).not.toContain('关闭后仍会分析')
+    mocks.savePreference.mockRejectedValueOnce(new Error('store'))
+    await toggle.setValue(true)
+    await flushPromises()
+    expect(toggle.element.checked).toBe(false)
+    expect(wrapper.text()).toContain('无法读写决策设置')
     expect(mocks.analyze).not.toHaveBeenCalled()
   })
   it('额度不足时保留本地候选，管理额度返回只刷新一次，恢复后移除提示', async () => {
@@ -231,6 +306,22 @@ describe('live advisor UI redesign & tier augment targets', () => {
     expect(quick.text()).toContain('白银强力')
     expect(quick.text()).toContain('黄金首选')
     expect(quick.text()).toContain('棱彩首选')
+  })
+
+  it('recognizes upgraded items, items sold later, and missing final items separately', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getRecap: mocks.getRecap } })
+    mocks.getRecap.mockResolvedValueOnce({
+      championId: 119, endedAt: 1796820000000, outcome: 'victory', itemIds: [323042], augments: [], timeline: [],
+      decisions: [
+        { id: 3004, name: '魔宗' }, { id: 3031, name: '无尽之刃', observedAtSeconds: 371 }, { id: 6333, name: '死亡之舞' },
+      ].map(item => ({ trigger: 'death', item, gameTimeSeconds: 100, gold: null, killsDiff: null, pickedAugmentId: null })),
+    })
+    wrapper = mount(LiveAdvisorRecap, { global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('采纳 2/3（67%）')
+    expect(wrapper.text()).toContain('✓ 6:11 已持有')
+    expect(wrapper.text()).toContain('× 终局未持有')
+    expect(wrapper.text()).toContain('✓ 为按建议合成')
   })
 
   it('renders post-game recap with final build, adoption verdicts, and diverged-only filter', async () => {

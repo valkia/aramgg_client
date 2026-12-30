@@ -6,7 +6,7 @@
   >
     <summary class="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 py-2 text-xs font-semibold">
       <ChevronRight class="h-4 w-4 shrink-0 text-[var(--lol-gold-2)] transition-transform group-open:rotate-90" aria-hidden="true" />
-      <span class="text-[var(--lol-ivory)]">{{ t(preview ? 'liveAdvisor.preview.recapTitle' : 'liveAdvisor.recap.title') }}</span>
+      <span class="text-[var(--lol-ivory)]">{{ t(preview ? 'liveAdvisor.preview.recapTitle' : history ? 'liveAdvisor.recap.history' : 'liveAdvisor.recap.title') }}</span>
       <span v-if="recap" class="ml-auto flex items-center gap-1.5 text-[11px] font-normal text-[var(--lol-muted)]">
         <span
           class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
@@ -18,6 +18,46 @@
       </span>
     </summary>
 
+    <div v-if="history && !preview" class="space-y-2 border-t border-[var(--lol-border-soft)] px-4 py-2 text-[11px] text-[var(--lol-muted)]">
+      <div class="flex flex-wrap items-center gap-2">
+        <Select v-if="recap && history.entries.length > 1" :model-value="recap.endedAt" :disabled="busy" @update:model-value="selectMatch">
+          <SelectTrigger class="h-8 min-w-0 flex-1 basis-48 px-2 text-xs" :aria-label="t('liveAdvisor.recap.select')">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="entry in history.entries" :key="entry.endedAt" :value="entry.endedAt" class="text-xs">
+              {{ matchLabel(entry) }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Select :model-value="history.limit" :disabled="busy" @update:model-value="chooseLimit">
+          <SelectTrigger class="h-8 w-auto gap-1 px-2 text-xs" :aria-label="t('liveAdvisor.recap.retention')">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem v-for="n in RECAP_LIMITS" :key="n" :value="n" class="text-xs">
+              {{ t('liveAdvisor.recap.keep', { count: n }) }}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div v-if="history.entries.length > 1" class="flex flex-wrap items-center justify-between gap-2">
+        <span>{{ t('liveAdvisor.recap.summary', historySummary) }}</span>
+        <button
+          type="button" data-action="clear" :disabled="busy || !!pending"
+          class="rounded-lg px-2.5 py-1 text-[11px] hover:bg-red-400/10 hover:text-red-200 disabled:opacity-50"
+          @click="requestChange(null)"
+        >{{ t('liveAdvisor.recap.clear') }}</button>
+      </div>
+      <div v-if="pending" class="flex flex-wrap items-center gap-2" role="alert">
+        <span>{{ t('liveAdvisor.recap.removeCount', { count: pending.expected.length - (pending.limit ?? 0) }) }}</span>
+        <button type="button" data-action="cancel" :disabled="busy" @click="pending = null">{{ t('common.cancel') }}</button>
+        <button type="button" data-action="confirm" :disabled="busy" class="text-red-300" @click="confirmChange">
+          {{ t('liveAdvisor.recap.confirm') }}
+        </button>
+      </div>
+    </div>
+    <p v-if="historyError" class="m-0 px-4 py-2 text-xs text-red-300" role="alert">{{ t('liveAdvisor.recap.historyError') }}</p>
     <div v-if="recap" class="space-y-3 border-t border-[var(--lol-border-soft)] px-4 pb-4 pt-3 text-xs">
       <!-- 顶部战绩头：英雄头像 + 胜负色带 + KDA + 敌方威胁画像 -->
       <section class="relative overflow-hidden rounded-lg border border-[var(--lol-border-soft)] bg-[#091520]/90 p-3 pl-4">
@@ -79,8 +119,8 @@
           </div>
           <div class="flex flex-wrap gap-1.5">
             <div
-              v-for="itemId in finalItems"
-              :key="itemId"
+              v-for="(itemId, slot) in finalItems"
+              :key="slot"
               class="relative h-8 w-8 rounded-md border"
               :class="advisedItemIds.has(itemId) ? 'border-emerald-400/70' : 'border-white/15'"
             >
@@ -115,6 +155,7 @@
       <!-- 关键决策时间轴 -->
       <LiveAdvisorRecapTimeline
         v-if="recap.decisions?.length"
+        :key="recap.endedAt"
         :decisions="recap.decisions"
         :item-ids="recap.itemIds"
         :augments="recap.augments"
@@ -127,11 +168,10 @@
       <p v-else class="m-0 text-[11px] text-[var(--lol-muted)]">{{ t('liveAdvisor.recap.noDecisions') }}</p>
 
       <div v-if="!preview" class="flex items-center justify-end gap-2">
-        <span v-if="deleteError" role="alert" class="text-red-300">{{ t('liveAdvisor.recap.deleteFailed') }}</span>
         <button
           type="button"
           data-action="delete"
-          :disabled="deleting"
+          :disabled="busy || !!pending"
           class="flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-[11px] text-[var(--lol-muted)] transition-colors hover:bg-red-400/10 hover:text-red-200 disabled:opacity-50"
           @click="deleteRecap"
         >
@@ -148,10 +188,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronRight, Trash2 } from 'lucide-vue-next'
-import type { LiveAdvisorRecap } from '../../shared/live-advisor-types.ts'
+import { RECAP_LIMITS, type LiveAdvisorRecap, type LiveAdvisorRecapHistory, type RecapLimit } from '../../shared/live-advisor-types.ts'
+import { itemFamily } from '../../shared/owned-items.ts'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/select/index.js'
 import { electronAPI, hasElectronAPI } from '../native/electron-api.ts'
 import { getChampionSquareIconUrl, getItemIconUrl } from '../service/cdn'
 import LiveAdvisorRecapTimeline from './live-advisor/LiveAdvisorRecapTimeline.vue'
@@ -159,8 +201,12 @@ import LiveAdvisorRecapTimeline from './live-advisor/LiveAdvisorRecapTimeline.vu
 const props = defineProps<{ preview?: boolean }>()
 const { t, locale } = useI18n()
 const savedRecap = ref<LiveAdvisorRecap | null>(null)
-const deleting = ref(false)
-const deleteError = ref(false)
+const history = ref<LiveAdvisorRecapHistory | null>(null)
+const selected = ref<number | null>(null)
+const busy = ref(false)
+const historyError = ref(false)
+// The confirmation snapshot crosses contextBridge and must stay structured-cloneable.
+const pending = shallowRef<{ limit: RecapLimit | null; expected: number[] } | null>(null)
 const previewEndedAt = Date.now()
 
 const recap = computed<LiveAdvisorRecap | null>(() => props.preview ? {
@@ -192,14 +238,32 @@ const recap = computed<LiveAdvisorRecap | null>(() => props.preview ? {
     },
   ],
   lastAdvice: null,
-} : savedRecap.value)
+} : history.value?.entries.find(entry => entry.endedAt === selected.value) ?? history.value?.entries[0] ?? savedRecap.value)
+
+const historySummary = computed(() => {
+  const entries = history.value?.entries ?? []
+  return {
+    count: entries.length,
+    wins: entries.filter(r => r.outcome === 'victory').length,
+    losses: entries.filter(r => r.outcome === 'defeat').length,
+    decisions: entries.reduce((sum, r) => sum + (r.decisions?.length ?? 0), 0),
+  }
+})
+function matchLabel(entry: LiveAdvisorRecap) {
+  const name = entry.championName || t('augment.championFallback', { id: entry.championId })
+  const outcome = entry.outcome === 'unknown' ? t('liveAdvisor.recap.resultPending') : t(`postGame.${entry.outcome}`)
+  return [dateFormat.value.format(entry.endedAt), name, outcome].join(' · ')
+}
 
 const championName = computed(() => recap.value?.championName || t('augment.championFallback', { id: recap.value?.championId }))
-const endTime = computed(() => recap.value ? new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }).format(recap.value.endedAt) : '')
-const finalItems = computed(() => (recap.value?.itemIds ?? []).filter(id => Number.isSafeInteger(id) && id > 0).slice(0, 6))
-const advisedItemIds = computed(() => new Set(
-  (recap.value?.decisions ?? []).map(d => d.item?.id).filter((id): id is number => typeof id === 'number' && id > 0),
-))
+const dateFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'short' }))
+const endTime = computed(() => recap.value ? dateFormat.value.format(recap.value.endedAt) : '')
+const finalItems = computed(() => (recap.value?.itemIds ?? []).filter(id =>
+  Number.isSafeInteger(id) && id > 0 && ![2052, 220013, 3340, 3363, 3364].includes(id)).slice(0, 6))
+const advisedItemIds = computed(() => {
+  const families = new Set((recap.value?.decisions ?? []).flatMap(d => d.item?.id ? [itemFamily(d.item.id)] : []))
+  return new Set(finalItems.value.filter(id => families.has(itemFamily(id))))
+})
 const kdaRatio = computed(() => {
   const r = recap.value
   if (!r || r.kills == null || r.deaths == null || r.assists == null) return ''
@@ -231,28 +295,81 @@ const translateThreat = (threat: string) => {
 }
 
 let unsubscribe: (() => void) | undefined
-let received = false
+let revision = 0
 
-async function deleteRecap() {
-  const endedAt = savedRecap.value?.endedAt
-  if (endedAt == null || deleting.value) return
-  deleting.value = true
-  deleteError.value = false
+async function reload() {
+  const request = ++revision
   try {
-    const result = await electronAPI.liveAdvisor.deleteRecap(endedAt)
-    deleteError.value = !result.success
-    if (result.success && savedRecap.value?.endedAt === endedAt) savedRecap.value = null
+    if (!window.electronAPI?.liveAdvisor?.getRecapHistory) {
+      const value = await electronAPI.liveAdvisor.getRecap()
+      if (revision === request) savedRecap.value = value
+      return
+    }
+    const next = await electronAPI.liveAdvisor.getRecapHistory()
+    if (revision !== request) return
+    history.value = next
+    if (!next.entries.some(entry => entry.endedAt === selected.value)) selected.value = null
+    if (pending.value?.expected.join() !== next.entries.map(entry => entry.endedAt).join()) pending.value = null
   } catch {
-    deleteError.value = true
+    if (request === revision) historyError.value = true
+  }
+}
+
+function selectMatch(value: unknown) {
+  const entries = history.value?.entries
+  if (typeof value !== 'number' || !entries?.some(entry => entry.endedAt === value)) return
+  selected.value = entries[0].endedAt === value ? null : value
+  pending.value = null
+}
+
+function chooseLimit(value: unknown) {
+  const limit = RECAP_LIMITS.find(n => n === value)
+  if (limit && limit !== history.value?.limit) requestChange(limit)
+}
+
+function requestChange(limit: RecapLimit | null) {
+  if (busy.value || !history.value) return
+  const expected = history.value.entries.map(entry => entry.endedAt)
+  pending.value = { limit, expected }
+  if (limit && limit >= expected.length) void confirmChange()
+}
+
+function confirmChange() {
+  if (!pending.value) return
+  const { limit, expected } = pending.value
+  pending.value = null
+  return mutate(() => limit == null ? electronAPI.liveAdvisor.clearRecaps(expected) : electronAPI.liveAdvisor.setRecapLimit(limit, expected))
+}
+
+function deleteRecap() {
+  const endedAt = recap.value?.endedAt
+  if (endedAt != null) return mutate(() => electronAPI.liveAdvisor.deleteRecap(endedAt))
+}
+
+async function mutate(action: () => Promise<{ success: boolean }>) {
+  if (busy.value) return
+  busy.value = true
+  historyError.value = false
+  const before = revision
+  try {
+    const result = await action()
+    historyError.value = !result.success
+    if (history.value && before === revision) await reload()
+    if (!history.value && result.success && before === revision) savedRecap.value = null
+  } catch {
+    historyError.value = true
   } finally {
-    deleting.value = false
+    busy.value = false
   }
 }
 
 onMounted(() => {
   if (props.preview || !hasElectronAPI() || typeof window.electronAPI?.liveAdvisor?.getRecap !== 'function') return
-  unsubscribe = electronAPI.events.on('live-advisor-recap-ready', value => { received = true; savedRecap.value = value })
-  void electronAPI.liveAdvisor.getRecap().then(value => { if (!received) savedRecap.value = value }).catch(() => {})
+  unsubscribe = electronAPI.events.on('live-advisor-recap-ready', value => {
+    if (window.electronAPI?.liveAdvisor?.getRecapHistory) void reload()
+    else { revision++; savedRecap.value = value }
+  })
+  void reload()
 })
-onBeforeUnmount(() => unsubscribe?.())
+onBeforeUnmount(() => { revision++; unsubscribe?.() })
 </script>

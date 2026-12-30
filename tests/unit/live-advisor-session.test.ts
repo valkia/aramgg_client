@@ -4,9 +4,16 @@ import { buildSnapshotFromLiveClientData } from '../../src/main/services/live-ad
 import type { PostGameSharePosterData } from '../../src/main/services/post-game-share.ts'
 
 const m = vi.hoisted(() => ({
-  store: new Map<string, unknown>(),
+  store: Object.assign(new Map<string, unknown>(), {
+    onDidChange: vi.fn((_key: string, _listener: (enabled: boolean) => void) => vi.fn()),
+  }),
   candidates: [] as number[],
   owned: [] as number[],
+  items: [3006],
+  gold: 700,
+  deaths: 1,
+  allyItem: 0,
+  enemyItems: [] as number[],
   reported: undefined as unknown,
   listeners: new Set<(reason: string) => void>(),
   dead: false,
@@ -39,8 +46,12 @@ vi.mock('../../src/main/modules/window-manager.ts', () => ({ notifyAllWindows: m
 vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.showGuide }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({
   getLCUServiceInstance: () => ({ getLiveClientAllGameData: async () => ({ status: 200, data: {
-    gameData: { gameMode: 'KIWI', gameTime: m.clock }, activePlayer: { riotId: 'Local#TEST', myAugments: m.reported },
-    allPlayers: [{ riotId: 'Local#TEST', isDead: m.dead, scores: { kills: 3, deaths: 1, assists: 7 }, items: [{ itemID: 3006 }] }],
+    gameData: { gameMode: 'KIWI', gameTime: m.clock }, activePlayer: { riotId: 'Local#TEST', myAugments: m.reported, currentGold: m.gold },
+    allPlayers: [
+      { team: 'ORDER', riotId: 'Local#TEST', isDead: m.dead, scores: { kills: 3, deaths: m.deaths, assists: 7 }, items: m.items.map(itemID => ({ itemID })) },
+      { team: 'ORDER', items: [{ itemID: m.allyItem }] },
+      { team: 'CHAOS', items: m.enemyItems.map(itemID => ({ itemID })) },
+    ],
   } }) }),
 }))
 vi.mock('../../src/main/services/live-advisor/service.ts', () => ({
@@ -50,6 +61,7 @@ vi.mock('../../src/main/services/live-advisor/service.ts', () => ({
 
 import {
   analyzeLiveAdvisorManually, onLiveAdvisorKeyChanged, refreshLiveAdvisorQuota,
+  clearLiveAdvisorRecaps, getLiveAdvisorRecapHistory, setLiveAdvisorRecapLimit,
   applyLiveAdvisorFinalStats, deleteLiveAdvisorRecap, getLiveAdvisorRecap, getLiveAdvisorRecapToken, getLiveAdvisorSession, setLiveAdvisorGameflow,
 } from '../../src/main/services/live-advisor/session.ts'
 
@@ -65,6 +77,11 @@ describe('live advisor match events', () => {
     m.store.clear()
     m.candidates = []
     m.owned = []
+    m.items = [3006]
+    m.gold = 700
+    m.deaths = 1
+    m.allyItem = 0
+    m.enemyItems = []
     m.reported = undefined
     m.listeners.clear()
     m.clock = 30
@@ -87,6 +104,232 @@ describe('live advisor match events', () => {
   })
 
   const exhausted = { success: false, httpStatus: 429, errorCode: 'quota_exceeded' }
+
+  function useLiveSnapshot() {
+    m.snapshot.mockImplementation(async (_options, live) => ({ data: buildSnapshotFromLiveClientData({
+      allGameData: live.data, locale: 'zh-CN', fallbackChampionId: 119, roster: [],
+      augmentState: { candidateAugments: m.candidates, myAugments: m.owned },
+    }) }))
+  }
+
+  it('仅在本局保留首轮同屏候选，漏读、重复槽和中途加入不补猜', async () => {
+    useLiveSnapshot()
+    m.store.set('liveAdvisor.autoRequests', false)
+    m.candidates = [1048, 1048]
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    const opening = () => getLiveAdvisorSession().snapshot?.request.gameState?.openingAugmentIds
+    expect(opening()).toBeUndefined()
+    m.candidates = [1048, 1134]
+    await tick()
+    expect(opening()).toEqual([1048, 1134])
+    m.owned = [1134]
+    m.candidates = [1047, 1098]
+    await tick()
+    expect(opening()).toEqual([1048, 1134])
+    setLiveAdvisorGameflow('GameStart')
+    m.owned = []
+    m.clock = 200
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    expect(opening()).toBeUndefined()
+    expect(m.analyze).not.toHaveBeenCalled()
+  })
+
+  it('关闭自动请求时仍采集快照，手动可用，重新启用不补扣已发生的事件', async () => {
+    m.store.set('liveAdvisor.autoRequests', false)
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    m.candidates = [3081, 1004]
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.request.candidateAugments).toEqual([3081, 1004])
+    m.owned = [3081]
+    m.candidates = []
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.store.set('liveAdvisor.autoRequests', true)
+    await tick()
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.store.set('liveAdvisor.autoRequests', false)
+    await analyzeLiveAdvisorManually({})
+    expect(m.analyze).toHaveBeenCalledOnce()
+    m.store.set('liveAdvisor.autoRequests', true)
+    m.dead = false
+    m.candidates = [1413, 3055]
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('关闭后立即重开也不重试之前已发出的请求', async () => {
+    let resolve!: (value: unknown) => void
+    m.analyze.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    m.candidates = [1004, 1058]
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    const [key, changed] = m.store.onDidChange.mock.calls[0]
+    expect(key).toBe('liveAdvisor.autoRequests')
+    changed(false)
+    changed(true)
+    resolve({ success: false, errorCode: 'advisor_rate_limit_unavailable' })
+    await tick(10)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(m.showGuide).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the local guide on purchases and sales without extra analyses or slot reorder events', async () => {
+    useLiveSnapshot()
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.items = [3006, 6697]
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.request.myItems).toEqual([3006, 6697])
+    m.items = [6697, 3006]
+    await tick()
+    expect(m.snapshot).toHaveBeenCalledTimes(2)
+    m.items = []
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.request.myItems).toBeUndefined()
+    expect(m.analyze).not.toHaveBeenCalled()
+  })
+
+  it('updates duplicate components and teammate effects, and refreshes gold while dead without analyzing again', async () => {
+    useLiveSnapshot()
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    m.items = [1036, 1036, 1018]
+    await tick()
+    m.items = [1036, 1018, 1018]
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.inventory?.itemIds).toEqual([1036, 1018, 1018])
+    const reads = m.snapshot.mock.calls.length
+    m.allyItem = 3916
+    m.gold = 890
+    await tick()
+    expect(getLiveAdvisorSession().snapshot).toMatchObject({
+      summary: { gold: 890 }, inventory: { alliesWithAntiHeal: 1 }, request: { myItems: [1036, 1018] },
+    })
+    m.allyItem = 0
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.inventory?.alliesWithAntiHeal).toBe(0)
+    expect(m.snapshot).toHaveBeenCalledTimes(reads)
+    expect(m.analyze).toHaveBeenCalledOnce()
+  })
+
+  it.each(['same', 'new-death', 'enemy-item', 'purchase', 'gold-spent', 'later'] as const)(
+    'replays death jitter and preserves meaningful changes (%s)', async scenario => {
+      useLiveSnapshot()
+      m.items = [3006, 1036]
+      m.enemyItems = [3031, 3004]
+      setLiveAdvisorGameflow('InProgress')
+      await tick(0)
+      m.dead = true
+      await tick()
+      m.dead = false
+      await tick(scenario === 'later' ? 12 : 2)
+      m.items.reverse()
+      m.enemyItems.reverse()
+      m.gold += 18
+      if (scenario === 'new-death') m.deaths++
+      if (scenario === 'enemy-item') m.enemyItems.push(3075)
+      if (scenario === 'purchase') m.items.push(1036)
+      if (scenario === 'gold-spent') m.gold = 300
+      m.dead = true
+      await tick()
+      expect(m.analyze).toHaveBeenCalledTimes(scenario === 'same' ? 1 : 2)
+    })
+
+  it('clears a vanished offer immediately, resumes it without billing twice, and records a delayed pick', async () => {
+    m.analyze.mockImplementation(async (_options, snapshot) => ({
+      success: true, snapshot, data: { augmentRecommendation: { candidates: [{ found: true, id: 1053, name: 'Offer' }] } },
+    }))
+    setLiveAdvisorGameflow('InProgress')
+    const offer = [1053, 2083, 1336]
+    m.candidates = offer
+    await tick(0)
+    m.candidates = []
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.request.candidateAugments).toEqual([])
+    m.candidates = offer
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.request.candidateAugments).toEqual(offer)
+    m.candidates = []
+    await tick()
+    await confirmPick(1053)
+    expect(m.analyze).toHaveBeenCalledOnce()
+    setLiveAdvisorGameflow('WaitingForStats')
+    expect(getLiveAdvisorRecap()?.decisions?.[0]?.pickedAugmentId).toBe(1053)
+  })
+
+  it.each(['expired', 'different', 'picked'] as const)('keeps a new selection eligible after a gap (%s)', async scenario => {
+    setLiveAdvisorGameflow('InProgress')
+    m.candidates = [1053, 2083, 1336]
+    await tick(0)
+    m.candidates = []
+    await tick()
+    if (scenario === 'picked') await confirmPick(2083)
+    if (scenario === 'expired') await tick(4)
+    m.candidates = [1053, 2083, scenario === 'different' ? 1107 : 1336]
+    await tick()
+    expect(m.analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not pop up a delayed death recommendation for an item just purchased', async () => {
+    useLiveSnapshot()
+    let finish!: () => void
+    m.analyze.mockImplementationOnce((_options, snapshot) => new Promise(resolve => {
+      finish = () => resolve({ success: true, snapshot, data: { itemRecommendation: { nextItems: [{ id: 126697, name: 'Hubris' }] } } })
+    }))
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    m.items = [3006, 6697]
+    await tick()
+    finish()
+    await tick()
+    expect(m.analyze).toHaveBeenCalledOnce()
+    expect(m.showGuide).not.toHaveBeenCalled()
+    expect(getLiveAdvisorSession().snapshot?.request.myItems).toEqual([3006, 6697])
+    setLiveAdvisorGameflow('WaitingForStats')
+    expect(getLiveAdvisorRecap()?.decisions).toEqual([])
+  })
+
+  it.each([true, false])('records a recommended item through resale only after stable ownership (stable=%s)', async stable => {
+    useLiveSnapshot()
+    m.analyze.mockImplementationOnce(async (_options, snapshot) => ({
+      success: true, snapshot, data: { itemRecommendation: { nextItems: [{ id: 126697, name: 'Hubris' }] } },
+    }))
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    m.items = [3006, 6697]
+    await tick()
+    if (stable) await tick()
+    m.items = [3006]
+    await tick()
+    const token = getLiveAdvisorRecapToken()
+    setLiveAdvisorGameflow('WaitingForStats')
+    expect(getLiveAdvisorRecap()?.decisions?.[0]?.item?.observedAtSeconds).toBe(stable ? 34 : undefined)
+    applyLiveAdvisorFinalStats({ status: 'partial', champion: { id: 119 }, finalItemIds: [3006, 3031] } as PostGameSharePosterData, token)
+    expect(getLiveAdvisorRecap()?.itemIds).toEqual([3006, 3031])
+    expect(m.analyze).toHaveBeenCalledOnce()
+  })
+
+  it('does not attribute an unrelated newly reported augment to the current offer', async () => {
+    m.analyze.mockImplementationOnce(async (_options, snapshot) => ({
+      success: true, snapshot, data: { augmentRecommendation: { candidates: [{ found: true, id: 1053, name: 'Offer' }] } },
+    }))
+    setLiveAdvisorGameflow('InProgress')
+    m.candidates = [1053, 2083, 1336]
+    await tick(0)
+    await confirmPick(1107)
+    setLiveAdvisorGameflow('WaitingForStats')
+    expect(getLiveAdvisorRecap()?.decisions?.[0]?.pickedAugmentId).toBeNull()
+    expect(getLiveAdvisorRecap()?.augments).toMatchObject([{ id: 1107 }])
+  })
 
   async function confirmPick(id: number) {
     m.owned = [...new Set([...m.owned, id])]
@@ -115,10 +358,7 @@ describe('live advisor match events', () => {
   })
 
   it('模拟 2999 仅返回本人 myAugments，等候选消失后触发，双来源去重', async () => {
-    m.snapshot.mockImplementation(async (_options, live) => ({ data: buildSnapshotFromLiveClientData({
-      allGameData: live.data, locale: 'zh-CN', fallbackChampionId: 119, roster: [],
-      augmentState: { candidateAugments: m.candidates, myAugments: m.owned },
-    }) }))
+    useLiveSnapshot()
     setLiveAdvisorGameflow('InProgress')
     await tick(0)
     for (const value of [null, [], '', '3081', [null, 0, {}, [3081]], [1053]]) {
@@ -516,6 +756,93 @@ describe('live advisor match events', () => {
     await tick(10)
     expect(getLiveAdvisorSession().trigger).toBe('respawn')
     expect(m.analyze).toHaveBeenCalledOnce()
+  })
+
+  it('crosses the late shop boundary without a paid trigger and records only a legal recommendation', async () => {
+    useLiveSnapshot()
+    m.clock = 719
+    m.items = [3036]
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    await tick()
+    expect(getLiveAdvisorSession().snapshot?.summary.gameTimeSeconds).toBe(721)
+    expect(m.analyze).not.toHaveBeenCalled()
+    m.dead = true
+    m.analyze.mockImplementationOnce(async (_options, snapshot) => ({
+      success: true, snapshot, data: { meta: { dataVersion: '16.24.4' },
+        itemRecommendation: { nextItems: [{ id: 3033, name: 'Blocked' }, { id: 6609, name: 'Legal' }] } },
+    }))
+    await tick()
+    setLiveAdvisorGameflow('WaitingForStats')
+    expect(getLiveAdvisorRecap()?.decisions?.[0].item?.id).toBe(6609)
+    expect(getLiveAdvisorRecap()?.lastAdvice?.item).toBe('Legal')
+  })
+
+  async function completeMatch() {
+    setLiveAdvisorGameflow('InProgress')
+    await tick()
+    const token = getLiveAdvisorRecapToken()
+    setLiveAdvisorGameflow('WaitingForStats')
+    return { token, endedAt: getLiveAdvisorRecap()!.endedAt }
+  }
+
+  it('migrates one legacy recap, replaces provisional results and never resurrects a deletion', async () => {
+    const legacy = { championId: 88, endedAt: 1000, itemIds: [], augments: [] }
+    m.store.set('liveAdvisor.lastRecap', legacy)
+    expect(getLiveAdvisorRecapHistory()).toEqual({ limit: 20, entries: [legacy] })
+    const { token, endedAt } = await completeMatch()
+    expect(m.store.has('liveAdvisor.lastRecap')).toBe(false)
+    const stats = { status: 'ready', champion: { id: 119 }, result: 'victory', stats: { kills: 12 }, augments: [] } as PostGameSharePosterData
+    applyLiveAdvisorFinalStats(stats, token)
+    applyLiveAdvisorFinalStats(stats, token)
+    expect(getLiveAdvisorRecapHistory().entries).toMatchObject([{ endedAt, outcome: 'victory', kills: 12 }, legacy])
+    expect(deleteLiveAdvisorRecap(legacy.endedAt).success).toBe(true)
+    expect(getLiveAdvisorRecap()?.endedAt).toBe(endedAt)
+    expect(clearLiveAdvisorRecaps([endedAt]).success).toBe(true)
+    applyLiveAdvisorFinalStats(stats, token)
+    expect(getLiveAdvisorRecapHistory().entries).toEqual([])
+    expect(getLiveAdvisorRecap()).toBeNull()
+  })
+
+  it('keeps the latest 20 separate matches and rejects stale destructive operations', async () => {
+    const ids: number[] = []
+    for (let i = 0; i < 21; i++) ids.unshift((await completeMatch()).endedAt)
+    expect(getLiveAdvisorRecapHistory().entries.map(entry => entry.endedAt)).toEqual(ids.slice(0, 20))
+    expect(clearLiveAdvisorRecaps(ids.slice(1)).success).toBe(false)
+    expect(setLiveAdvisorRecapLimit(1, ids.slice(1)).success).toBe(false)
+    expect(setLiveAdvisorRecapLimit(0, ids.slice(0, 20)).success).toBe(false)
+    expect(setLiveAdvisorRecapLimit('1', ids.slice(0, 20)).success).toBe(false)
+    expect(setLiveAdvisorRecapLimit(5, ids.slice(0, 20)).success).toBe(true)
+    const added = await completeMatch()
+    expect(getLiveAdvisorRecapHistory().entries.map(entry => entry.endedAt)).toEqual([added.endedAt, ...ids.slice(0, 4)])
+    expect(deleteLiveAdvisorRecap(added.endedAt).success).toBe(true)
+    expect(getLiveAdvisorRecap()?.endedAt).toBe(ids[0])
+    expect(clearLiveAdvisorRecaps(ids.slice(0, 4)).success).toBe(true)
+    expect(getLiveAdvisorRecapHistory()).toEqual({ limit: 5, entries: [] })
+    expect(JSON.stringify([...m.store.values()])).not.toContain('Local#TEST')
+    expect(m.analyze).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('only joins an interrupted review when the same champion and live clock resume (%s)', async resumed => {
+    useLiveSnapshot()
+    m.clock = 420
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    setLiveAdvisorGameflow('None')
+    vi.advanceTimersByTime(90_000)
+    m.clock = resumed ? 512 : 20
+    m.dead = false
+    setLiveAdvisorGameflow('InProgress')
+    await tick(0)
+    m.dead = true
+    await tick()
+    setLiveAdvisorGameflow('WaitingForStats')
+    const { entries } = getLiveAdvisorRecapHistory()
+    expect(entries).toHaveLength(resumed ? 1 : 2)
+    expect(entries[0].decisions?.map(d => d.gameTimeSeconds)).toEqual(resumed ? [422, 514] : [22])
+    expect(entries[0].timeline.filter(event => event.trigger === 'match-start')).toHaveLength(1)
   })
 
   it('saves a recap when the game ends and updates it with the authoritative scoreboard', async () => {

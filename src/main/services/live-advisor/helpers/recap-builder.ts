@@ -5,11 +5,30 @@ import type {
   LiveAdvisorResponse,
 } from '../../../../shared/live-advisor-types.ts'
 import type { PostGameSharePosterData } from '../../post-game-share.ts'
+import { itemFamily } from '../../../../shared/owned-items.ts'
 
 export interface RecapAugmentMeta {
   name: string | null
   iconUrl?: string | null
   rarity?: string | null
+}
+
+type InventorySample = { gameTimeSeconds: number; itemIds: number[] }
+
+// Ignore an immediate undo. Keep the first confirmed observation even if the item is sold later.
+export function observeRecommendedItems(
+  decisions: LiveAdvisorRecapDecision[],
+  previous: InventorySample | null,
+  current: InventorySample,
+) {
+  if (!decisions.length || !previous || current.gameTimeSeconds - previous.gameTimeSeconds < 2) return
+  const before = new Set(previous.itemIds.map(itemFamily))
+  const after = new Set(current.itemIds.map(itemFamily))
+  for (const { item, gameTimeSeconds } of decisions) {
+    if (!item?.id || item.observedAtSeconds != null || gameTimeSeconds == null || previous.gameTimeSeconds <= gameTimeSeconds) continue
+    const id = itemFamily(item.id)
+    if (before.has(id) && after.has(id)) item.observedAtSeconds = previous.gameTimeSeconds
+  }
 }
 
 export function collectAugmentMetaFromAdvice(
@@ -34,7 +53,7 @@ export function buildDecisionFromAdvice(params: {
 }): LiveAdvisorRecapDecision | null {
   const { trigger, snapshot, data } = params
   const item = data.itemRecommendation?.nextItems[0]
-  const augment = data.augmentRecommendation?.candidates.find(candidate => candidate.found)
+  const augment = data.augmentRecommendation?.candidates.find(candidate => candidate.found && candidate.verdict !== 'skip')
   if (!item && !augment) return null
 
   return {
@@ -153,6 +172,7 @@ export function mergeFinalStatsIntoRecap(
   return {
     ...recap,
     outcome: data.result,
+    itemIds: data.finalItemIds ?? recap.itemIds,
     durationSeconds: data.durationSeconds ?? recap.durationSeconds,
     kills: data.stats.kills ?? recap.kills,
     deaths: data.stats.deaths ?? recap.deaths,

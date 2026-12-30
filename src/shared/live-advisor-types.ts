@@ -111,7 +111,7 @@ export interface LiveAdvisorRecapDecision {
   gameTimeSeconds: number | null
   gold: number | null
   killsDiff: number | null
-  item: { id?: number | null; name: string; reason: string | null } | null
+  item: { id?: number | null; name: string; reason: string | null; observedAtSeconds?: number } | null
   augment: { id?: number | null; name: string; iconUrl?: string | null; rarity?: string | null; reason: string | null } | null
   pickedAugmentId: number | null
 }
@@ -133,6 +133,13 @@ export interface LiveAdvisorRecap {
   timeline: { trigger: Exclude<LiveAdvisorTrigger, 'manual'>; gameTimeSeconds: number; candidateCount: number }[]
   lastAdvice: { item: string | null; augment: string | null } | null
   decisions?: LiveAdvisorRecapDecision[]
+}
+
+export const RECAP_LIMITS = [1, 5, 10, 20] as const
+export type RecapLimit = typeof RECAP_LIMITS[number]
+export interface LiveAdvisorRecapHistory {
+  limit: RecapLimit
+  entries: LiveAdvisorRecap[]
 }
 
 export interface LiveAdvisorQuotaInfo {
