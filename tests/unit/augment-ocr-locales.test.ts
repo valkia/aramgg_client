@@ -6,6 +6,32 @@ describe('localized augment OCR loading', () => {
     vi.clearAllMocks()
   })
 
+  it('reserves exact slots, rejects equally close titles, and recovers only a known dropped prefix', async () => {
+    vi.doMock('../../src/main/data-loader.ts', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../../src/main/data-loader.ts')>(),
+      getDataLocale: () => 'zh-CN',
+      loadAugmentBaseForOcrLocale: async (locale: string) => ({
+        locale, augments: locale !== 'zh-CN' ? [] : [
+          { id: 1001, name: '一板一眼' }, { id: 1002, name: '金色甲' }, { id: 1003, name: '金色乙' },
+          { id: 1004, name: '速度恶魔' }, { id: 1005, name: 'RISE' },
+        ],
+      }),
+    }))
+    const analyzer = await import('../../src/main/image-analyzer.ts')
+    try {
+      const frame = await analyzer.buildOrderedTitleAugmentResult(
+        ['速度恶磨', '金色丙', '板一眼', '速度恶魔'], [], { regions: [{}, {}, {}, {}] }, 'paddleocr', 'zh-CN')
+      expect(frame.slotDiagnostics.map(slot => slot.matchedId)).toEqual([null, null, '1001', '1004'])
+      expect(frame.augments.map(item => item.detectedSlot)).toEqual([2, 3])
+      expect(await analyzer.matchAugmentDatabase('金色甲', 'zh-CN')).toMatchObject([{ id: '1002', confidence: 0.95 }])
+      expect(await analyzer.matchAugmentDatabase('速度恶磨', 'zh-CN')).toMatchObject([{ id: '1004', confidence: 0.8 }])
+      expect(await analyzer.matchAugmentDatabase('板一言', 'zh-CN')).toEqual([])
+      expect(await analyzer.matchAugmentDatabase('rise', 'zh-CN')).toMatchObject([{ id: '1005', name: 'RISE', confidence: 0.95 }])
+    } finally {
+      await analyzer.shutdownImageAnalyzer()
+    }
+  })
+
   it('matches Korean game titles even when the interface is English and other locales are pending', async () => {
     vi.stubEnv('ARAMGG_OCR_LOCALE', '')
     const get = vi.fn(async () => ({ status: 200, data: { locale: 'ko_KR', webLanguage: 'en-US' } }))

@@ -35,6 +35,11 @@ import { createKoreanTitleRecognizer, createTitleReader } from './paddle-title-o
 import { discoverLcuAuthFromProcess } from './services/lcu/process-auth-discovery.ts'
 import { detectAugmentCardLayout } from './augment-card-frame.ts'
 import { getAugmentCardGeometry, LEGACY_THREE_CARD_LAYOUT } from './augment-card-layout.ts'
+import {
+    fuzzyFind, hasAmbiguousTitle, isExactTitleAlias, isLikelyTitleSlotText, MATCH_BLACKLIST,
+    normalizeOcrTitleText as normalizeOcrText,
+} from './augment-title-matcher.ts'
+export { isLikelyTitleSlotText }
 
 sharp.concurrency(Number(process.env.ARAMGG_SHARP_CONCURRENCY) || 2)
 
@@ -441,26 +446,10 @@ const OCR_TITLE_FINGERPRINT_SIZE = { width: 16, height: 8 }
 const OCR_TITLE_ACTIVE_BRIGHT_RATIO = 0.012
 const OCR_TITLE_WEAK_BRIGHT_RATIO = 0.004
 const OCR_TITLE_DARK_RATIO = 0.72
-const OCR_TITLE_MAX_EXTRA_NORMALIZED_CHARS = 8
 const AUGMENT_REROLL_BUTTON_SAMPLE = { width: 120, height: 48 }
 const AUGMENT_REROLL_BUTTON_MIN_RATIO = 0.08
 const AUGMENT_MUTED_REROLL_EDGE_MIN_CONTRAST = 7
 const AUGMENT_REROLL_BUTTON_MIN_VISIBLE_SLOTS = 2
-
-const MATCH_BLACKLIST = new Set([
-    // 属性描述词
-    '攻击', '防御', '生命', '法术', '魔法', '伤害', '护甲',
-    '技能', '冷却', '移速', '暴击', '吸血', '穿透',
-    // 功能描述词
-    '功能', '能力', '效果', '被动', '主动', '额外',
-    '持续', '提供', '增加', '获得', '造成',
-])
-
-const OCR_NAME_ALIASES = new Map([
-    ['一板一眼', ['板一眼']],
-])
-
-const OCR_PUNCTUATION_PATTERN = /[\s"'“”‘’`.,，。:：;；!！?？、|｜/\\()[\]{}<>《》【】「」『』\-_=+~·•]/g
 
 function bufferToArrayBuffer(buffer) {
     return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
@@ -1132,12 +1121,6 @@ function findBounds(pixelSet, width) {
     }
 }
 
-function normalizeOcrText(value) {
-    return String(value || '')
-        .normalize('NFKC')
-        .replace(OCR_PUNCTUATION_PATTERN, '')
-}
-
 function clampRegion(region, imageWidth, imageHeight) {
     const left = Math.max(0, Math.min(imageWidth - 1, Math.round(region.left)))
     const top = Math.max(0, Math.min(imageHeight - 1, Math.round(region.top)))
@@ -1467,7 +1450,8 @@ export async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints,
     // 马来西亚中文的「坚定不移」有白银和黄金两张卡。只用同轮两张不同卡的完整标题作旁证。
     const peers = slots.flatMap(({ text, matches }) =>
         matches.length === 1 && normalizeOcrText(text) === normalizeOcrText(matches[0].matchName) ? matches : [])
-    const sharedRarity = new Set(peers.map(peer => peer.id)).size >= 2
+    const exactIds = new Set(peers.map(peer => String(peer.id)))
+    const sharedRarity = exactIds.size >= 2
         && peers.every(peer => peer.rarity === peers[0].rarity) ? peers[0].rarity : null
 
     for (const [index, { text: rawText, matches, tied }] of slots.entries()) {
@@ -1484,7 +1468,8 @@ export async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints,
         }
         const match = matches.find(augment => {
             const id = String(augment.id)
-            return !seenIds.has(id)
+            // A fuzzy hit on the left must not claim a later slot's exact title.
+            return !seenIds.has(id) && (!exactIds.has(id) || normalizeOcrText(rawText) === normalizeOcrText(augment.matchName))
         })
 
         if (!match || !isLikelyTitleSlotText(rawText, match)) {
@@ -1522,17 +1507,6 @@ export async function buildOrderedTitleAugmentResult(slotTexts, rowFingerprints,
         augments,
         slotDiagnostics,
     }
-}
-
-export function isLikelyTitleSlotText(rawText, match) {
-    const normalizedText = normalizeOcrText(rawText)
-    const normalizedName = normalizeOcrText(match?.matchName || match?.name)
-
-    if (!normalizedText || !normalizedName) {
-        return false
-    }
-
-    return normalizedText.length <= normalizedName.length + OCR_TITLE_MAX_EXTRA_NORMALIZED_CHARS
 }
 
 // Only the preceding native frame's small crops survive. The layout is still
@@ -2014,112 +1988,6 @@ async function recognizeAugmentsFromImage(imageBuffer) {
     }
 }
 
-/**
- * 计算两个字符串的编辑距离（Levenshtein距离）
- */
-function editDistance(a, b) {
-    const matrix = Array.from({ length: a.length + 1 }, (_, i) =>
-        Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
-    )
-    for (let i = 1; i <= a.length; i++) {
-        for (let j = 1; j <= b.length; j++) {
-            matrix[i][j] = a[i - 1] === b[j - 1]
-                ? matrix[i - 1][j - 1]
-                : 1 + Math.min(matrix[i - 1][j], matrix[i][j - 1], matrix[i - 1][j - 1])
-        }
-    }
-    return matrix[a.length][b.length]
-}
-
-/**
- * 在文本中滑动窗口查找与目标名称最相似的子串
- * @returns {{ index: number, distance: number } | null} 匹配位置和编辑距离
- */
-function fuzzyFind(text, name) {
-    const nameLen = name.length
-    const textLen = text.length
-
-    if (nameLen === 0 || textLen < nameLen) {
-        logger.debug(`   fuzzyFind: 文本太短 (${textLen} < ${nameLen})，无法匹配 "${name}"`)
-        return null
-    }
-
-    // 先尝试精确匹配
-    const exactIndex = text.indexOf(name)
-    if (exactIndex !== -1) {
-        logger.debug(`   fuzzyFind: ✨ 精确匹配成功 "${name}" @位置 ${exactIndex}`)
-        return { index: exactIndex, distance: 0, matchLen: nameLen }
-    }
-
-    const aliases = OCR_NAME_ALIASES.get(name) || []
-    for (const alias of aliases) {
-        const normalizedAlias = normalizeOcrText(alias)
-        const aliasIndex = text.indexOf(normalizedAlias)
-        if (aliasIndex !== -1) {
-            logger.debug(`   OCR别名匹配成功 "${name}" <= "${alias}" @位置 ${aliasIndex}`)
-            return {
-                index: aliasIndex,
-                distance: 0,
-                matchLen: normalizedAlias.length,
-                alias,
-            }
-        }
-    }
-
-    // ⚠️ 名称太短（≤2字）不做模糊匹配，避免误匹配
-    // 两字海克斯必须精确匹配（避免"大力"误匹配到"作寺"等）
-    if (nameLen <= 2) {
-        logger.debug(`   fuzzyFind: "${name}" (长度 ${nameLen} ≤2)，跳过模糊匹配`)
-        return null
-    }
-
-    // 滑动窗口模糊匹配（仅对≥3字的海克斯）
-    // 允许的最大编辑距离：3字允许1个错误，4字以上允许 floor(len/3) 个错误
-    const maxDistance = nameLen === 3 ? 1 : Math.floor(nameLen / 3)
-    let bestMatch = null
-
-    // 只记录调试特定海克斯
-    const shouldDebug = name.includes('有始') || name.includes('面包') || name.includes('关键')
-    if (shouldDebug) {
-        logger.debug(`   fuzzyFind: 🔍 开始模糊匹配 "${name}" (长度${nameLen}, 最大允许距离${maxDistance}), 文本长度${textLen}`)
-    }
-
-    for (let i = 0; i <= text.length - nameLen; i++) {
-        const window = text.slice(i, i + nameLen)
-        const dist = editDistance(window, name)
-
-        if (dist <= maxDistance) {
-            if (shouldDebug) {
-                logger.debug(`   fuzzyFind: 💡 潜在匹配 "${name}" ≈ "${window}" @位置 ${i} (距离 ${dist})`)
-            }
-            if (!bestMatch || dist < bestMatch.distance) {
-                bestMatch = { index: i, distance: dist, matchLen: nameLen }
-            }
-        }
-    }
-
-    if (bestMatch && shouldDebug) {
-        logger.debug(`   fuzzyFind: ✅ 最终选择 "${name}" @位置 ${bestMatch.index} (距离 ${bestMatch.distance})`)
-    } else if (shouldDebug) {
-        // 显示几个最接近但不匹配的窗口
-        const sampleWindows = []
-        for (let i = 0; i <= Math.min(text.length - nameLen, 50) && sampleWindows.length < 3; i++) {
-            const window = text.slice(i, i + nameLen)
-            const dist = editDistance(window, name)
-            if (dist <= maxDistance + 2) {
-                sampleWindows.push(`"${window}"(d${dist})@${i}`)
-            }
-        }
-        if (sampleWindows.length > 0) {
-            logger.debug(`   fuzzyFind: ❌ "${name}" 未匹配，最接近的候选: ${sampleWindows.join(', ')}`)
-        } else {
-            logger.debug(`   fuzzyFind: ❌ "${name}" 未找到相近候选 (检查了 ${Math.min(text.length - nameLen + 1, 51)} 个窗口)`)
-        }
-    }
-
-    return bestMatch
-}
-
 function getAugmentVersionPriority(augmentData) {
     const id = Number(augmentData.id) || 0
     return id >= 1000 ? id + 100000 : id
@@ -2196,9 +2064,8 @@ export function prefilterAugmentMatchEntries(matchEntries, normalizedText) {
 
     return matchEntries.filter(entry => {
         const normalizedName = entry.normalizedName
-        if (!normalizedName || normalizedName.length > normalizedText.length) {
-            return false
-        }
+        if (!normalizedName) return false
+        if (normalizedName.length > normalizedText.length) return isExactTitleAlias(normalizedText, normalizedName)
         if (normalizedText.includes(normalizedName)) {
             return true
         }
@@ -2315,6 +2182,7 @@ export async function matchAugmentDatabase(recognizedText, frameLocale, tied = [
     })
 
     const best = candidates[0]
+    if (hasAmbiguousTitle(candidates)) return []
     if (best?.matchLocale === 'zh-MY') {
         const homonyms = candidates.filter(candidate => candidate.matchLocale === best.matchLocale
             && candidate.matchName === best.matchName)

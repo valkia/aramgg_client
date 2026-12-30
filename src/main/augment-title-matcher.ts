@@ -4,7 +4,7 @@
 const OCR_TITLE_MAX_EXTRA_NORMALIZED_CHARS = 8
 const OCR_PUNCTUATION_PATTERN = /[\s"'“”‘’`.,，。:：;；!！?？、|｜/\\()[\]{}<>《》【】「」『』\-_=+~·•]/g
 
-const MATCH_BLACKLIST = new Set([
+export const MATCH_BLACKLIST = new Set([
   '攻击', '防御', '生命', '法术', '魔法', '伤害', '护甲',
   '技能', '冷却', '移速', '暴击', '吸血', '穿透',
   '功能', '能力', '效果', '被动', '主动', '额外',
@@ -18,6 +18,7 @@ const OCR_NAME_ALIASES = new Map([
 type AugmentTitleRecord = {
   id?: string | number
   name?: string
+  matchName?: string
   rarity?: string
   iconPath?: string
 }
@@ -31,6 +32,7 @@ type FuzzyMatch = {
 
 type MatchCandidate = {
   augmentData: AugmentTitleRecord
+  matchLocale?: string
   match: FuzzyMatch
   start: number
   end: number
@@ -40,12 +42,13 @@ type MatchCandidate = {
 export function normalizeOcrTitleText(value: unknown): string {
   return String(value || '')
     .normalize('NFKC')
+    .toLowerCase()
     .replace(OCR_PUNCTUATION_PATTERN, '')
 }
 
 export function isLikelyTitleSlotText(rawText: unknown, match?: AugmentTitleRecord | null): boolean {
   const normalizedText = normalizeOcrTitleText(rawText)
-  const normalizedName = normalizeOcrTitleText(match?.name)
+  const normalizedName = normalizeOcrTitleText(match?.matchName || match?.name)
 
   if (!normalizedText || !normalizedName) {
     return false
@@ -70,11 +73,15 @@ function editDistance(a: string, b: string): number {
   return matrix[a.length][b.length]
 }
 
-function fuzzyFind(text: string, name: string): FuzzyMatch | null {
+export function isExactTitleAlias(text: string, name: string): boolean {
+  return OCR_NAME_ALIASES.get(name)?.includes(text) === true
+}
+
+export function fuzzyFind(text: string, name: string): FuzzyMatch | null {
   const nameLen = name.length
   const textLen = text.length
 
-  if (nameLen === 0 || textLen < nameLen) {
+  if (nameLen === 0 || (textLen < nameLen && !isExactTitleAlias(text, name))) {
     return null
   }
 
@@ -155,6 +162,16 @@ function rangesOverlap(a: MatchCandidate, b: MatchCandidate): boolean {
   return a.start < b.end && b.start < a.end
 }
 
+// Version priority resolves repeated names, but cannot disambiguate two different fuzzy titles.
+export function hasAmbiguousTitle(candidates: MatchCandidate[]): boolean {
+  const best = candidates[0]
+  if (!best || best.match.distance === 0) return false
+  return candidates.some(other =>
+    other.match.distance === best.match.distance && other.matchLen === best.matchLen &&
+    other.matchLocale === best.matchLocale && String(other.augmentData.id) !== String(best.augmentData.id) &&
+    rangesOverlap(best, other))
+}
+
 export function matchAugmentTitleRecords(recognizedText: string, augments: AugmentTitleRecord[] = []) {
   if (!recognizedText || recognizedText.trim() === '') {
     return []
@@ -189,6 +206,7 @@ export function matchAugmentTitleRecords(recognizedText: string, augments: Augme
     return priorityDiff || a.start - b.start
   })
 
+  if (hasAmbiguousTitle(candidates)) return []
   const selectedCandidates: MatchCandidate[] = []
   for (const candidate of candidates) {
     if (!selectedCandidates.some(selected => rangesOverlap(candidate, selected))) {
