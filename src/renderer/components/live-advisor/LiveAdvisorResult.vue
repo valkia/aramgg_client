@@ -107,6 +107,7 @@
           </div>
           <p v-if="showBreakdown" class="m-0 mt-1 text-[10px] text-[var(--lol-muted)]">
             {{ t('liveAdvisor.breakdownLabel', { base: cand.breakdown.baseline, syn: cand.breakdown.synergyWithOwned, matchup: cand.breakdown.matchupAdjustment }) }}
+            <template v-if="cand.stats?.winRateGroup && cand.reasons[0]"> · {{ cand.reasons[0] }}</template>
           </p>
           <p v-if="cand.warnings[0]" class="m-0 mt-1 text-[10px] text-amber-300">{{ cand.warnings[0] }}</p>
         </article>
@@ -151,8 +152,9 @@
               </div>
               <p v-if="item.priceTotal" class="m-0 text-[10px] tabular-nums text-[var(--lol-muted)]">
                 {{ item.priceTotal }}g
-                <template v-if="goldGap(item.priceTotal) !== null">
-                  · {{ goldGap(item.priceTotal) === 0 ? t('liveAdvisor.affordableNow') : t('liveAdvisor.goldNeeded', { gold: goldGap(item.priceTotal) }) }}
+                <template v-if="recipeCosts?.has(item.id)"> · {{ t('liveAdvisor.recipeCost', { gold: recipeCosts.get(item.id) }) }}</template>
+                <template v-if="goldGap(item) !== null">
+                  · {{ goldGap(item) === 0 ? t('liveAdvisor.affordableNow') : t('liveAdvisor.goldNeeded', { gold: goldGap(item) }) }}
                 </template>
               </p>
             </div>
@@ -164,11 +166,11 @@
           </ul>
 
           <div
-            v-if="item.componentTip"
+            v-if="item.componentTip?.priceTotal"
             class="mt-1.5 flex items-center gap-1.5 rounded border border-amber-400/35 bg-amber-400/12 px-2 py-1 text-[10px] font-medium text-amber-100"
           >
             <img v-if="item.componentTip.iconUrl" :src="item.componentTip.iconUrl" :alt="item.componentTip.name" class="h-5 w-5 shrink-0 rounded" />
-            <span>{{ t('liveAdvisor.componentTipTitle', { name: item.componentTip.name, price: item.componentTip.priceTotal ?? 800 }) }}</span>
+            <span>{{ t('liveAdvisor.componentTipTitle', { name: item.componentTip.name, price: item.componentTip.priceTotal }) }}</span>
           </div>
         </article>
       </div>
@@ -229,6 +231,8 @@ const props = defineProps<{
   showAugments: boolean
   destinyPick: boolean
   currentGold?: number | null
+  recipeCosts?: Map<number, number>
+  inventoryFull?: boolean
 }>()
 
 const { t } = useI18n()
@@ -258,8 +262,10 @@ function formatDelta(delta: number): string {
   return rounded > 0 ? `+${rounded}` : `${rounded}`
 }
 
-function goldGap(priceTotal: number): number | null {
+function goldGap(item: { id: number; priceTotal: number | null }): number | null {
   if (typeof props.currentGold !== 'number' || !Number.isFinite(props.currentGold)) return null
-  return Math.max(0, Math.ceil(priceTotal - props.currentGold))
+  const cost = props.recipeCosts?.get(item.id) ?? item.priceTotal
+  if (props.inventoryFull && !props.recipeCosts?.has(item.id) && cost != null && props.currentGold >= cost) return null
+  return cost == null ? null : Math.max(0, Math.ceil(cost - props.currentGold))
 }
 </script>

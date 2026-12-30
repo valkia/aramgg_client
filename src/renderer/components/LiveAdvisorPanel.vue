@@ -61,13 +61,15 @@
       @reanalyze="runAnalyze(false)"
     />
     <LiveAdvisorResult
-      v-if="advice"
+      v-if="currentAdvice"
       ref="resultView"
-      :advice="advice"
+      :advice="currentAdvice"
       :quota="quota"
       :destiny-pick="destinyPick"
       :show-augments="showLiveAugmentAdvice"
       :current-gold="snapshot?.summary.gold ?? null"
+      :recipe-costs="shopping?.costs"
+      :inventory-full="shopping?.inventoryFull"
     />
   </div>
 </template>
@@ -77,6 +79,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { observePaintedAdvice } from './live-advisor/painted.ts'
 import { useI18n } from 'vue-i18n'
 import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
+import { projectShopAdvice, type LocalShop } from '../service/advisor-shop.ts'
 import { ExternalLink, KeyRound } from 'lucide-vue-next'
 import {
   MAX_LIVE_ADVISOR_OWNED_AUGMENTS,
@@ -104,9 +107,17 @@ import {
   buildTierAugmentPicks,
   sortLocalAugmentCandidates,
   type LocalAugment,
+  type LocalAugmentTrio,
 } from './live-advisor/tier-augment-picks.ts'
 
-const props = defineProps<{ championId?: number | null; localAugments?: LocalAugment[]; compact?: boolean; preview?: boolean }>()
+const props = defineProps<{
+  championId?: number | null
+  localAugments?: LocalAugment[]
+  localTrios?: LocalAugmentTrio[]
+  shop?: LocalShop
+  compact?: boolean
+  preview?: boolean
+}>()
 const { t, locale } = useI18n()
 
 const keyChecked = ref(false)
@@ -121,6 +132,12 @@ const analyzing = computed(() => manualAnalyzing.value || sessionAnalyzing.value
 const trigger = ref<LiveAdvisorTrigger | null>(null)
 const advice = ref<LiveAdvisorResponse | null>(null)
 const adviceSnapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
+const shopping = computed(() => advice.value && snapshot.value?.source === 'live-client' &&
+  adviceSnapshot.value?.source === 'live-client' &&
+  snapshot.value.summary.myChampionId === adviceSnapshot.value.summary.myChampionId
+  ? projectShopAdvice(advice.value, snapshot.value, props.shop, t)
+  : null)
+const currentAdvice = computed(() => shopping.value?.advice ?? advice.value)
 const quota = ref<LiveAdvisorQuotaInfo | null>(null)
 const quotaPaused = ref(false)
 const lastResult = ref<LiveAdvisorAnalyzeResult | null>(null)
@@ -135,12 +152,16 @@ const ownedAugmentIds = computed(() => snapshot.value?.request?.myAugments ?? []
 const allAugmentsOwned = computed(() => ownedAugmentIds.value.length >= MAX_LIVE_ADVISOR_OWNED_AUGMENTS)
 // 标记这次弹窗的触发原因。之后阵亡、手动分析或单纯持有该海克斯都不沿用标记。
 const destinyPick = computed(() => !props.preview && !analyzing.value && !candidateIds.value.length &&
-  lastResult.value?.trigger === 'destiny' && Boolean(advice.value?.itemRecommendation?.nextItems.length))
+  lastResult.value?.trigger === 'destiny' && Boolean(currentAdvice.value?.itemRecommendation?.nextItems.length))
 
 const tierPicks = computed(() => buildTierAugmentPicks(props.localAugments, ownedAugmentIds.value))
-const localCandidates = computed(() => sortLocalAugmentCandidates(props.localAugments, candidateIds.value))
+const localCandidates = computed(() => sortLocalAugmentCandidates(
+  props.localAugments, candidateIds.value, ownedAugmentIds.value,
+  snapshot.value?.source === 'live-client' && snapshot.value.summary.myChampionId === props.championId
+    ? props.localTrios : undefined,
+))
 const showLiveAugmentAdvice = computed(() => {
-  if (!advice.value?.augmentRecommendation?.candidates.length) return false
+  if (!advice.value?.augmentRecommendation?.candidates.some(choice => choice.found)) return false
   if (snapshot.value?.source !== 'live-client') return true
   return adviceSnapshot.value?.source === 'live-client' &&
     adviceSnapshot.value.request.candidateAugments?.join(',') === candidateIds.value.join(',')
@@ -169,7 +190,11 @@ const compactTopThreat = computed(() => {
   const text = t(key)
   return text === key ? first : text
 })
-const compactItem = computed(() => buildCompactNextItem(advice.value, props.preview, t))
+const compactItem = computed(() => {
+  const item = buildCompactNextItem(currentAdvice.value, props.preview, t)
+  const cost = item && shopping.value?.costs.get(item.id)
+  return item && cost ? { ...item, reason: [t('liveAdvisor.recipeCost', { gold: cost }), item.reason].filter(Boolean).join(' · ') } : item
+})
 const compactAugments = computed(() => buildCompactAugments({
   advice: advice.value,
   showLiveAugmentAdvice: showLiveAugmentAdvice.value,

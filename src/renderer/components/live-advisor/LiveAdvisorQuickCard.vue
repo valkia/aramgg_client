@@ -54,6 +54,7 @@
         <li
           v-for="(choice, index) in candidateChoices"
           :key="choice.id"
+          :title="choice.detail || undefined"
           class="flex items-center justify-between gap-2 rounded px-1.5 py-1"
           :class="index === 0
             ? 'border border-[#c29c6d]/55 bg-[#c29c6d]/15 font-semibold text-[var(--lol-ivory)]'
@@ -64,7 +65,7 @@
               v-if="index === 0"
               class="shrink-0 rounded bg-[#c29c6d] px-1 py-0.5 text-[9px] font-bold leading-none text-[#101318]"
             >
-              {{ t('liveAdvisor.verdicts.best') }}
+              {{ t(`liveAdvisor.verdicts.${choice.verdict ?? 'best'}`) }}
             </span>
             <span class="truncate">{{ choice.name }}</span>
           </div>
@@ -117,6 +118,8 @@ export interface QuickAugmentChoice {
   id: number
   name: string
   metric: string | null
+  verdict?: string
+  detail?: string
 }
 
 export interface TierAugmentPick {

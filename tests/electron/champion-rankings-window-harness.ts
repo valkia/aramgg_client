@@ -6,6 +6,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { syncBuiltinESMExports } from 'node:module'
 import { configureElectronTestProfile } from '../../src/main/diagnostics/electron-test-profile.ts'
+import { getAramBenchRecommendation } from '../../src/main/services/aram/bench-recommendation.ts'
 
 const root = process.env.ARAMGG_RANKINGS_SMOKE_ROOT!
 const output = process.env.ARAMGG_RANKINGS_SMOKE_OUTPUT!
@@ -54,10 +55,22 @@ async function run() {
     await write(path.join(dataDir, 'data', 'current.json'), { locale: 'zh-CN', dataVersion: version })
     await write(path.join(directory, 'manifest.json'), { locale: 'zh-CN', dataVersion: version, files: ['champions.json', 'items.json', 'augments.json', 'champion-shards/index.json', 'champions/103.json'].map((p) => ({ path: p })) })
     await write(path.join(directory, 'champions.json'), { locale: 'zh-CN', dataVersion: version, data: [champion] })
-    await write(path.join(directory, 'items.json'), { items: [] })
-    await write(path.join(directory, 'augments.json'), { augments: [] })
+    const augments = [101, 102, 103, 104, 105, 106].map(id => ({ id, name: `Card ${id}`, rarity: 1 }))
+    await write(path.join(directory, 'items.json'), { items: [
+      { id: 3004, name: 'Item 3004' }, { id: 6697, name: 'Item 6697' },
+      { id: 3111, name: 'Item 3111', priceTotal: 1250, price: 550, from: [1001, 1033], categories: ['Boots'] },
+      { id: 1001, name: 'Boots', priceTotal: 300, categories: ['Boots'] }, { id: 1033, name: 'Cloak', priceTotal: 400 },
+    ] })
+    await write(path.join(directory, 'augments.json'), { augments })
     await write(path.join(directory, 'champion-shards/index.json'), { shards: [] })
-    await write(path.join(directory, 'champions/103.json'), { champion, augments: [], builds: [] })
+    await write(path.join(directory, 'champions/103.json'), {
+      champion, augments: augments.map(card => ({ ...card, stats: { games: 300, winRate: 0.53 } })),
+      augmentTrios: [{ augmentIds: [101, 102, 103], stats: { games: 154, winRate: 0.64 } }],
+      builds: [{
+        coreItems: [{ itemIds: [3004, 3111, 6697], stats: { games: 200, winRate: 0.53 } }],
+        skillOrders: [{ skillOrder: [1, 2, 3, 1, 1, 4, 1, 2, 1, 2, 4, 2, 2, 3, 3, 4, 3, 3] }],
+      }],
+    })
     const { configureAppPaths } = await import('../../src/main/modules/app-paths.ts')
     assert.equal(configureAppPaths(), dataDir)
     const { default: store } = await import('../../src/main/modules/app-store.ts')
@@ -72,6 +85,15 @@ async function run() {
     trustedIpcMain.on('renderer-ready', (event) => markRendererReady(event.sender))
     trustedIpcMain.handle('locale-get', () => ({ locale: 'zh-CN', supportedLocales: [] }))
     trustedIpcMain.handle('store-get', () => false)
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, summary: { myChampionId: 103, gameTimeSeconds: 120, enemyCount: 5, myItemCount: 2, candidateAugmentCount: 4, gold: 850 },
+      request: { myItems: [3042, 1001], myAugments: [101, 102], candidateAugments: [103, 104, 105, 106] },
+    }
+    const liveState = { revision: 1, snapshot, trigger: null, analyzing: false, result: null }
+    trustedIpcMain.handle('live-advisor-get-session', () => liveState)
+    trustedIpcMain.handle('live-advisor-get-key-status', () => ({ success: false }))
+    trustedIpcMain.handle('live-advisor-get-match-snapshot', () => ({ success: true, data: snapshot }))
+    trustedIpcMain.handle('lcu-get-aram-bench-recommendation', () => getAramBenchRecommendation(null))
     trustedIpcMain.handle('load-champion-data', async (_event, id) => {
       const detail = await getChampionDetailData(id)
       return { success: true, locale: detail.locale, dataVersion: detail.dataVersion, data: { stats: detail.stats, augments: detail.augmentBase, augmentStats: detail.augments, augmentTrios: detail.augmentTrios, builds: detail.builds, items: detail.items, championName: detail.championName } }
@@ -97,30 +119,116 @@ async function run() {
     const prefs = popup.webContents.getLastWebPreferences()
     assert(prefs.contextIsolation && prefs.sandbox && prefs.webSecurity && !prefs.nodeIntegration)
     await fs.writeFile(path.join(output, 'champion-detail.png'), (await popup.webContents.capturePage()).toPNG())
+    const waitForText = (selector: string, expected: string) => popup.webContents.executeJavaScript(`
+      new Promise((resolve, reject) => {
+        const start = Date.now()
+        function check() {
+          const text = document.querySelector(${JSON.stringify(selector)})?.textContent || ''
+          if (text.includes(${JSON.stringify(expected)})) return resolve(text)
+          if (Date.now() - start > 5000) return reject(new Error('Unexpected popup content: ' + text))
+          setTimeout(check, 30)
+        }
+        check()
+      })
+    `)
+    const team = [103, 22, 63, 81, 99]
+    const benchRecommendation = getAramBenchRecommendation({
+      gameflowPhase: 'ChampSelect', selfChampionId: 103, localPlayerCellId: 0,
+      myTeam: team.map((championId, cellId) => ({ championId, cellId })), benchChampions: [{ championId: 89 }],
+    }, Object.fromEntries([...team, 89].map(id => [id, { name: `Hero ${id}`, winRate: 0.51, roles: [id === 89 ? 'tank' : 'mage'] }])))
+    popup.webContents.send('for-popup', { championId: 103, champSelect: true, benchRecommendation })
+    await waitForText('.candidate-list', '补坦克')
+    assert.equal(await popup.webContents.executeJavaScript('document.querySelectorAll(".candidate-row").length'), 6)
+    await fs.writeFile(path.join(output, 'team-fit.png'), (await popup.webContents.capturePage()).toPNG())
+    popup.webContents.send('for-popup', { championId: 103, presentation: 'in-game' })
+    const guide = await waitForText('[data-testid="in-game-guide"]', 'Item 3111')
+    assert(guide.includes('还需购买的核心装备') && !guide.includes('Item 3004') && guide.includes('Item 6697'))
+    assert(guide.includes('合成需 950g'), 'Local boots contribute 300g to the recipe')
+    await popup.webContents.executeJavaScript('document.querySelectorAll(".in-game-tabs .tab-btn")[1].click()')
+    await waitForText('.in-game-tabs + *', '64.0% · 154 场')
+    checks.push('All six read-only choices and team fit, upgraded item excluded, matching local trio shown without an API key')
+    manager.setPopupPresentation(true, true)
+    popup.webContents.send('for-popup', { championId: 103, presentation: 'quick-guide' })
+    const quick = '[data-testid="quick-live-advice"]'
+    await waitForText(quick, 'Card 106')
+    await waitForText('[data-testid="in-game-guide"]', '合成需 950g')
+    popup.webContents.send('live-advisor-session-changed', {
+      ...liveState, revision: 2, result: { success: true, snapshot, trigger: 'augments', data: {
+        meta: { dataVersion: version },
+        matchSummary: { enemyProfile: { threats: ['high_heal'] } },
+        augmentRecommendation: { candidates: [104, 105, 103].map(id => ({ found: true, id, name: `Scored ${id}`, totalScore: 74 })) },
+        itemRecommendation: { nextItems: [{ id: 3033, name: 'Reminder', priority: 'urgent_counter', reasons: ['Anti-heal'], priceTotal: 3000,
+          componentTip: { id: 3123, name: 'Component', priceTotal: 800 } }] },
+      } },
+    })
+    await waitForText(quick, 'Scored 104')
+    await popup.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    const layout = await popup.webContents.executeJavaScript(`(() => {
+      const rows = [...document.querySelectorAll('[data-testid="quick-live-advice"] ol li')]
+      const guide = document.querySelector('[data-testid="in-game-guide"]')
+      return { width: innerWidth, height: innerHeight, choices: rows.map(row => row.textContent),
+        bottom: Math.max(...[...rows, ...guide.querySelectorAll('section, section *')].map(el => el.getBoundingClientRect().bottom)) }
+    })()`)
+    await fs.writeFile(path.join(output, 'four-choices.png'), (await popup.webContents.capturePage()).toPNG())
+    assert.equal(layout.choices.length, 4)
+    assert.equal(layout.choices[3], 'Card 106')
+    assert(layout.width === 304 && layout.height === 432 && layout.bottom <= layout.height, JSON.stringify(layout))
+    checks.push('304x432 quick guide fits four choices, item, component, recipe cost and skill priority; no fake score on the fourth card')
+    const late = {
+      ...snapshot, summary: { ...snapshot.summary, gameTimeSeconds: 750 },
+      request: { ...snapshot.request, myItems: [3036, 3042], candidateAugments: [] },
+    }
+    popup.webContents.send('live-advisor-session-changed', {
+      ...liveState, revision: 3, snapshot: late, result: { success: true, snapshot: late, trigger: 'death', data: {
+        meta: { dataVersion: '16.24.4' }, matchSummary: { enemyProfile: { threats: [] } },
+        itemRecommendation: { nextItems: [
+          { id: 3033, name: 'Blocked penetration', priority: 'counter', reasons: [] },
+          { id: 3084, name: 'Heartsteel', priority: 'core', reasons: ['Health'] },
+        ] },
+      } },
+    })
+    const lateText = await waitForText(quick, '剩余时间可能不足')
+    assert(lateText.includes('Heartsteel') && !lateText.includes('Blocked penetration'))
+    checks.push('Quick advice skips incompatible armor penetration and warns before starting Heartsteel late')
+    manager.setPopupPresentation(true)
+    const visibilityTrace: string[] = []
+    for (const name of ['show', 'hide', 'minimize', 'restore'] as const) {
+      popup.on(name, () => visibilityTrace.push(JSON.stringify({ name, time: Date.now(),
+        visible: popup.isVisible(), minimized: popup.isMinimized(), presentation: manager.getPopupPresentation() })))
+    }
     const minimized = new Promise<void>((resolve) => popup.once('minimize', () => resolve()))
     popup.minimize()
     await minimized
     const restored = new Promise<void>((resolve) => popup.once('restore', () => resolve()))
     assert.equal((await open()).success, true)
     await restored
+    await waitForText('.champion-name', 'Smoke Ahri')
+    // On macOS the native restore event can precede the window's visible state.
+    const restoreStart = Date.now()
+    while (!popup.isVisible() || !manager.getPopupPresentation().visible) {
+      if (Date.now() - restoreStart > 5000) throw new Error('Restored window never became visible: ' + visibilityTrace.join(', '))
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
     assert.equal(popup.isMinimized(), false)
     assert.equal(manager.getPopupWindow(), popup)
     assert.equal(BrowserWindow.getAllWindows().filter((w) => w.webContents.getURL().endsWith('#/augment-overlay')).length, 1)
     checks.push('Real preload + trusted index/manual-open IPC + local hero detail + Vue readiness; automatic display disabled; same popup reused')
-    const waitForHide = () => new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('Native hide event did not arrive')), 5000)
-      popup.once('hide', () => { clearTimeout(timeout); resolve() })
+    const waitForVisibilityEvent = (event: 'show' | 'hide', stage: string) => new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Native ${event} event did not arrive after ${stage}, visible=${popup.isVisible()}, state=${JSON.stringify(manager.getPopupPresentation())}`)), 5000)
+      popup.once(event, () => { clearTimeout(timeout); resolve() })
     })
-    let hidden = waitForHide()
+    let hidden = waitForVisibilityEvent('hide', 'game start')
     manager.applyPopupWindowPreferences('GameStart')
     await hidden
     assert.equal(popup.isVisible(), false, 'A later game start still obeys the independent hide-on-game-start preference')
+    const shown = waitForVisibilityEvent('show', 'in-game reopen')
     assert.equal((await open()).success, true)
+    await shown
     assert(popup.isVisible(), 'An explicit click during the current game phase may reopen the popup')
-    hidden = waitForHide()
+    hidden = waitForVisibilityEvent('hide', 'manual hide')
     popup.hide()
     await hidden
-    hidden = waitForHide()
+    hidden = waitForVisibilityEvent('hide', 'automatic show')
     popup.show()
     await hidden
     assert.equal(popup.isVisible(), false, 'Hide clears the manual override; automatic show remains disabled')

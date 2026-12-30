@@ -149,7 +149,7 @@ const baseMessages = {
       postGameShareTitle: '自动展示赛后海报',
       postGameShareDescription: '游戏结束后自动打开赛后海报；关闭后仍可在主页面手动生成和查看。',
     },
-    inGameGuide: { title: '局内速查', core: '核心装备', firstLevels: '前 6 级', augments: '海克斯优先参考', note: '按住 Tab 查看，松开隐藏。按当前英雄常用路线推荐，请结合本局调整。' },
+    inGameGuide: { title: '局内速查', core: '核心装备', common: '常用单件', remaining: '还需购买的核心装备', complete: '核心装备已齐', firstLevels: '前 6 级', augments: '海克斯优先参考', note: '按住 Tab 查看，松开隐藏。按当前英雄常用路线推荐，请结合本局调整。' },
     monitor: {
       openGuide: '打开当前英雄攻略',
       enableTab: '启用 Tab 攻略',
@@ -413,7 +413,7 @@ const baseMessages = {
       hideDetailsTitle: 'Close champion details in game', hideDetailsDescription: 'Hide champion details when loading or entering a game. Disabling this immediately restores the current champion guide. Use the setting below to keep it on top.',
       alwaysOnTopTitle: 'Keep champion details on top', alwaysOnTopDescription: 'Keep champion details above other windows. Changes take effect immediately. The window still hides in game when the close-in-game setting is enabled.', topOverlayTitle: 'Show the top augment overlay', topOverlayDescription: 'Show three augment recommendations at the top of the screen when an augment choice is detected.', sidePanelTitle: 'Show the right recommendation panel', sidePanelDescription: 'Show augment and build recommendations on the right side of the game when an augment choice is detected.', postGameShareTitle: 'Automatically show the post-game poster', postGameShareDescription: 'Open the poster automatically after a match. When disabled, it remains available from the main window.',
     },
-    inGameGuide: { title: 'In-game quick guide', core: 'Core items', firstLevels: 'Levels 1–6', augments: 'Augments to look for', note: 'Hold Tab to view; release to hide. Common champion build; adapt it to your match.' },
+    inGameGuide: { title: 'In-game quick guide', core: 'Core items', common: 'Popular items', remaining: 'Remaining core items', complete: 'Core build complete', firstLevels: 'Levels 1–6', augments: 'Augments to look for', note: 'Hold Tab to view; release to hide. Common champion build; adapt it to your match.' },
     monitor: {
       openGuide: 'Open current champion guide',
       enableTab: 'Enable Tab guide',
@@ -474,7 +474,7 @@ const baseMessages = {
       hideDetailsTitle: '進入遊戲時關閉英雄詳情頁', hideDetailsDescription: '載入或進入遊戲時自動隱藏英雄詳情；關閉後立即恢復目前英雄攻略，是否置頂由下方開關控制。',
       alwaysOnTopTitle: '英雄詳情強制置頂', alwaysOnTopDescription: '讓英雄詳情保持在其他視窗上方，切換後立即生效；開啟「進入遊戲時關閉英雄詳情頁」時仍會自動隱藏。', topOverlayTitle: '顯示頂部增幅裝置浮窗', topOverlayDescription: '辨識到增幅裝置選擇時，在螢幕頂部顯示三張推薦。', sidePanelTitle: '顯示右側推薦清單', sidePanelDescription: '辨識到增幅裝置選擇時，在遊戲右側顯示增幅裝置與出裝推薦清單。', postGameShareTitle: '自動顯示賽後海報', postGameShareDescription: '遊戲結束後自動開啟賽後海報；關閉後仍可在主頁面手動產生和查看。',
     },
-    inGameGuide: { title: '局內速查', core: '核心裝備', firstLevels: '前 6 級', augments: '海克斯優先參考', note: '按住 Tab 查看，放開隱藏。依目前英雄常用路線推薦，請配合本局調整。' },
+    inGameGuide: { title: '局內速查', core: '核心裝備', common: '常用單件', remaining: '尚需購買的核心裝備', complete: '核心裝備已齊', firstLevels: '前 6 級', augments: '海克斯優先參考', note: '按住 Tab 查看，放開隱藏。依目前英雄常用路線推薦，請配合本局調整。' },
     monitor: {
       openGuide: '開啟目前英雄攻略',
       enableTab: '啟用 Tab 攻略',
@@ -655,6 +655,9 @@ const baseMessages = {
     inGameGuide: {
       title: '게임 중 빠른 가이드',
       core: '핵심 아이템',
+      common: '자주 쓰는 아이템',
+      remaining: '남은 핵심 아이템',
+      complete: '핵심 아이템 완성',
       firstLevels: '1~6레벨',
       augments: '추천 증강',
       note: 'Tab을 누르고 있으면 표시되고 떼면 숨겨집니다. 일반적인 빌드이므로 경기 상황에 맞게 조정하세요.',

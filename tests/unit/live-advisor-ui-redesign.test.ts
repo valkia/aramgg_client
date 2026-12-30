@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import LiveAdvisorPanel from '../../src/renderer/components/LiveAdvisorPanel.vue'
+import LiveAdvisorQuickCard from '../../src/renderer/components/live-advisor/LiveAdvisorQuickCard.vue'
 import LiveAdvisorConfig from '../../src/renderer/components/LiveAdvisorConfig.vue'
 import LiveAdvisorRecap from '../../src/renderer/components/LiveAdvisorRecap.vue'
 import Select from '../../src/renderer/components/ui/select/Select.vue'
 import { messages } from '../../src/renderer/i18n/messages.ts'
+import { indexShopItems } from '../../src/renderer/service/item-recipe.ts'
+import { findSharedPassive } from '../../src/renderer/service/advisor-shop.ts'
 
 const mocks = vi.hoisted(() => ({
   listeners: new Map<string, Set<(value: unknown) => void>>(),
@@ -75,6 +78,18 @@ function makeI18n() {
 }
 
 describe('live advisor UI redesign & tier augment targets', () => {
+  it('唯一候选被判跳过时，速查保留卡名和来源且不标首选', () => {
+    const i18n = makeI18n()
+    wrapper = mount(LiveAdvisorQuickCard, {
+      props: { statusText: '', topThreat: null, nextItem: null, destinyPick: false, tierPicks: [], showOnlineCandidates: true,
+        candidateChoices: [{ id: 1047, name: '关键暴击', metric: '1', verdict: 'skip', detail: '暴击率已满 · 首彩局' }] },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.get('li').text()).toContain(i18n.global.t('liveAdvisor.verdicts.skip'))
+    expect(wrapper.get('li').text()).not.toContain(i18n.global.t('liveAdvisor.verdicts.best'))
+    expect(wrapper.get('li').attributes('title')).toContain('首彩局')
+  })
+
   it('browses saved matches without jumping on updates and confirms irreversible history changes', async () => {
     vi.stubGlobal('electronAPI', { liveAdvisor: { getRecap: mocks.getRecap, getRecapHistory: mocks.getRecapHistory } })
     const makeEntry = (endedAt: number) => ({
@@ -119,6 +134,107 @@ describe('live advisor UI redesign & tier augment targets', () => {
     await flushPromises()
     expect(mocks.clearRecaps).toHaveBeenCalledWith([3, 2])
     expect(wrapper.text()).toContain('暂无已采集的对局')
+    expect(mocks.analyze).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('filters incompatible advice, highlights late stacking and respects the Heartsteel quest compact=%s', async compact => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true } })
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, locale: 'zh-CN', request: { myChampion: 119, myItems: [3036] },
+      summary: { myChampionId: 119, gold: 900, gameTimeSeconds: 810 },
+    }
+    const data = {
+      meta: { dataVersion: '16.24.4' }, matchSummary: { enemyProfile: { threats: [] }, allyProfile: {} },
+      itemRecommendation: { nextItems: [
+        { id: 3033, name: '凡性的提醒', priority: 'counter', score: 98, reasons: [] },
+        { id: 3084, name: '心之钢', priority: 'core', score: 96, reasons: ['持续作战'] },
+      ] },
+    }
+    const state = { revision: 1, snapshot, trigger: 'death', analyzing: false, result: { success: true, data, snapshot } }
+    mocks.getSession.mockResolvedValue(state)
+    wrapper = mount(LiveAdvisorPanel, { props: { compact, championId: 119 }, global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('凡性的提醒')
+    expect(wrapper.text()).toContain('心之钢')
+    expect(wrapper.text()).toContain('剩余时间可能不足')
+    const next = { ...snapshot, request: { ...snapshot.request, myAugments: [1152] } }
+    for (const cb of mocks.listeners.get('live-advisor-session-changed')!) cb({ ...state, revision: 2, snapshot: next })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('剩余时间可能不足')
+    expect(wrapper.text()).toContain('持续作战')
+    expect(data.itemRecommendation.nextItems).toHaveLength(2)
+  })
+
+  it('recognizes named passives in the active language and excludes nested recipe parts', () => {
+    const description = { en_us: '<passive>Spellblade</passive>', zh_cn: '<passive>咒刃</passive>' }
+    const catalog = indexShopItems([
+      { id: 1, name: '待购', from: [2], description },
+      { id: 2, name: '中间件', from: [3], description },
+      { id: 3, name: '小件', from: [], description },
+      { id: 4, name: '已有成装', from: [], description: '<passive>咒刃：</passive>' },
+      { id: 5, name: '仅在正文中提到', from: [], description: '咒刃' },
+    ])
+    expect(findSharedPassive(catalog, 1, [1, 2, 3, 5])).toBeNull()
+    expect(findSharedPassive(catalog, 1, [3, 4])).toEqual({ name: '已有成装', passive: '咒刃' })
+  })
+
+  it.each([false, true])('quotes an upgrade, refreshes the shop and retains the original reasons compact=%s', async compact => {
+    vi.stubGlobal('electronAPI', { liveAdvisor: { getSession: mocks.getSession } })
+    mocks.getKeyStatus.mockResolvedValue({ success: true, data: { configured: true } })
+    const snapshot = {
+      source: 'live-client', capturedAt: 100, locale: 'zh-CN', request: { myChampion: 119, myItems: [3035] },
+      summary: { myChampionId: 119, gold: 900 },
+      inventory: { itemIds: [3035], alliesWithAntiHeal: 1, alliesWithThorns: 1, alliesWithShieldBreak: 2 },
+    }
+    const item = { id: 3033, name: '凡性的提醒', priceTotal: 3000, score: 90, priority: 'urgent_counter',
+      reasons: ['敌方有高回复'], componentTip: { id: 3123, name: '死刑宣告', priceTotal: 800 } }
+    const data = {
+      meta: { dataVersion: '16.24.4' }, matchSummary: { enemyProfile: { threats: ['high_heal'] }, allyProfile: {} },
+      itemRecommendation: { nextItems: [item, { ...item, id: 6695, name: '巨蛇之牙', componentTip: null }] },
+    }
+    const state = { revision: 1, snapshot, trigger: 'death', analyzing: false, result: { success: true, data, snapshot } }
+    const shop = { version: '16.24.4', catalog: indexShopItems([
+      { id: 3033, priceTotal: 3000, price: 150, from: [3123, 3035, 1018] },
+      { id: 3123, priceTotal: 800 }, { id: 3035, priceTotal: 1450 }, { id: 1018, priceTotal: 600 },
+    ]) }
+    mocks.getSession.mockResolvedValue(state)
+    wrapper = mount(LiveAdvisorPanel, { props: { compact, championId: 119, shop }, global: { plugins: [makeI18n()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('合成需 1550g')
+    expect(wrapper.text()).toContain('死刑宣告')
+    expect(wrapper.text()).toContain('1 名队友带伤害触发的重伤')
+    if (!compact) {
+      expect(wrapper.text()).toContain('还差 650g')
+      expect(wrapper.text()).toContain('需被普攻才触发')
+      expect(wrapper.text()).toContain('2 名队友带破盾装备')
+      expect(wrapper.text()).toContain('敌方有高回复')
+    }
+    const next = { ...snapshot, capturedAt: 101, summary: { myChampionId: 119, gold: 1550 } }
+    for (const cb of mocks.listeners.get('live-advisor-session-changed')!) cb({ ...state, revision: 2, snapshot: next })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('死刑宣告')
+    if (!compact) expect(wrapper.text()).toContain('当前金币可直接购买')
+    expect(item.componentTip.name).toBe('死刑宣告')
+    expect(item.reasons).toEqual(['敌方有高回复'])
+    const full = { ...next, summary: { ...next.summary, gold: 3500 },
+      inventory: { ...snapshot.inventory, itemIds: [1036, 1036, 1036, 1036, 1036, 1036] } }
+    const update = (revision: number, itemIds: number[]) => {
+      const latest = { ...full, inventory: { ...full.inventory, itemIds } }
+      for (const cb of mocks.listeners.get('live-advisor-session-changed')!) cb({ ...state, revision, snapshot: latest })
+    }
+    update(3, full.inventory.itemIds)
+    await flushPromises()
+    expect(wrapper.text()).toContain('背包已满')
+    expect(wrapper.text()).not.toContain('当前金币可直接购买')
+    expect(wrapper.text()).not.toContain('死刑宣告')
+    update(4, [3035, 1036, 1036, 1036, 1036, 1036])
+    await flushPromises()
+    expect(wrapper.text()).toContain('合成需 1550g')
+    if (!compact) expect(wrapper.text().match(/当前金币可直接购买/g)).toHaveLength(1)
+    await wrapper.setProps({ shop: { ...shop, version: '16.15.2' } })
+    expect(wrapper.text()).not.toContain('合成需')
+    expect(wrapper.text()).not.toContain('当前金币可直接购买')
     expect(mocks.analyze).not.toHaveBeenCalled()
   })
 

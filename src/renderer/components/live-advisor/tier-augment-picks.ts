@@ -11,6 +11,13 @@ export type LocalAugment = {
   winRate?: number | null
 }
 
+export type LocalAugmentTrio = {
+  augmentIds: (number | string)[]
+  augments?: LocalAugment[]
+  games: number
+  winRate: number | null
+}
+
 function normalizeRarity(raw: LocalAugment['rarity']): TierAugmentPick['tier'] | null {
   if (raw === 0 || raw === '0' || raw === 'kSilver' || raw === 'silver' || raw === 'Silver') return 'silver'
   if (raw === 1 || raw === '1' || raw === 'kGold' || raw === 'gold' || raw === 'Gold') return 'gold'
@@ -52,10 +59,29 @@ export function buildTierAugmentPicks(
 export function sortLocalAugmentCandidates(
   localAugments: LocalAugment[] | undefined,
   candidateIds: number[],
+  ownedIds: number[] = [],
+  trios: LocalAugmentTrio[] = [],
 ) {
   const rows = new Map(localAugments?.map(row => [Number(row.augmentId ?? row.id), row]))
+  const owned = new Set(ownedIds)
+  const matches = new Map<number, { names: string; wr: string; games: number }>()
+  if (owned.size >= 2 && candidateIds.length) {
+    for (const { augmentIds, augments, winRate, games } of trios) {
+      if (augmentIds.length !== 3 || winRate == null || !Number.isFinite(winRate) || winRate < 0 || winRate > 1 ||
+          !Number.isSafeInteger(games) || games <= 0) continue
+      const ids = augmentIds.map(Number)
+      if (new Set(ids).size !== 3 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) continue
+      const missing = ids.filter(id => !owned.has(id))
+      if (missing.length !== 1 || !candidateIds.includes(missing[0])) continue
+      // Choose by sample size, never by the highest observed win rate.
+      const id = missing[0]
+      if ((matches.get(id)?.games ?? 0) >= games) continue
+      const names = ids.map((key, i) => rows.get(key)?.name || augments?.[i]?.name || `#${key}`).join(' + ')
+      matches.set(id, { names, wr: (winRate * 100).toFixed(1), games })
+    }
+  }
   return candidateIds
-    .map(id => ({ id, row: rows.get(id) }))
+    .map(id => ({ id, row: rows.get(id), trio: matches.get(id) }))
     .sort((a, b) => (b.row?.winRate ?? -1) - (a.row?.winRate ?? -1))
 }
 
@@ -80,7 +106,7 @@ export function buildCompactNextItem(
     reason: item.reasons?.[0] ?? null,
     priorityLabel: item.priority ? t(`liveAdvisor.priorities.${item.priority}`) : null,
     urgent: item.priority === 'urgent_counter',
-    componentTip: item.componentTip ? { name: item.componentTip.name, price: item.componentTip.priceTotal ?? 800 } : null,
+    componentTip: item.componentTip?.priceTotal ? { name: item.componentTip.name, price: item.componentTip.priceTotal } : null,
   }
 }
 
@@ -94,10 +120,23 @@ export function buildCompactAugments(params: {
   const { advice, showLiveAugmentAdvice, localCandidates, preview, t } = params
   if (preview) return [{ id: 3075, name: t('liveAdvisor.preview.augment'), metric: '84.2' }]
   if (showLiveAugmentAdvice) {
-    return (advice?.augmentRecommendation?.candidates ?? []).filter(choice => choice.found).slice(0, 3)
-      .map(choice => ({ id: choice.id ?? 0, name: choice.name, metric: typeof choice.totalScore === 'number' ? String(choice.totalScore) : null }))
+    const choices: QuickAugmentChoice[] = (advice?.augmentRecommendation?.candidates ?? []).filter(choice => choice.found).slice(0, 4)
+      .map(choice => ({
+        id: choice.id ?? 0, name: choice.name,
+        metric: typeof choice.totalScore === 'number' ? String(choice.totalScore) : null,
+        verdict: choice.verdict,
+        detail: [choice.warnings?.[0], choice.reasons?.[0]].filter(Boolean).join(' · '),
+      }))
+    // A missing online score is not a reason to hide a recognized fourth card.
+    for (const { id, row } of localCandidates) {
+      if (choices.length >= 4) break
+      if (!choices.some(choice => choice.id === id)) {
+        choices.push({ id, name: row?.name ?? t('matchHistory.augmentFallback', { id }), metric: null })
+      }
+    }
+    return choices
   }
-  return localCandidates.slice(0, 3).map(({ id, row }) => ({
+  return localCandidates.slice(0, 4).map(({ id, row }) => ({
     id,
     name: row?.name ?? t('matchHistory.augmentFallback', { id }),
     metric: row?.winRate == null ? null : formatPercent(row.winRate),

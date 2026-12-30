@@ -2042,7 +2042,7 @@ function mapPublicAugmentTrio(record: any, augmentBaseById: Record<string, any> 
     games: toNumber(stats.games ?? stats.num_games),
     wins: toNumber(stats.wins ?? stats.num_win_games),
     pickRate: toNumber(stats.pickRate ?? stats.pick_rate),
-    winRate: toNumber(stats.winRate ?? stats.win_rate),
+    winRate: toNullableNumber(stats.winRate ?? stats.win_rate),
   }
 }
 

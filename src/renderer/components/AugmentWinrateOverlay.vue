@@ -20,11 +20,13 @@
       </header>
 
       <div v-if="isPassiveGuide" class="flex min-h-0 flex-col gap-1.5 pt-1.5">
-        <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview"
+        <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview" :shop="localShop"
           :champion-id="Number(championId) || null" :local-augments="displayAugments" />
         <InGameGuide v-if="championId && !automaticAdvice" compact
           :champion-id="Number(championId)" :champion-name="championName"
-          :route="buildRoutes[0]" :loading="loading || championDataLoading"
+          :routes="buildRoutes" :items="itemsData" :owned-items="guideItems"
+          :owned-augments="guideRequest?.myAugments" :version="itemVersion" :game-time-seconds="guideRequest?.gameState?.gameTimeSeconds"
+          :loading="loading || championDataLoading"
           :item-name="getItemName" :item-icon="getItemIconUrl" />
       </div>
 
@@ -52,10 +54,13 @@
         </div>
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <LiveAdvisorPanel v-if="inGameTab === 'advisor'"
+            :local-trios="augmentTrios" :shop="localShop"
             class="px-4 py-3" :champion-id="Number(championId) || null" :local-augments="displayAugments" />
           <InGameGuide v-else
             :champion-id="Number(championId)" :champion-name="championName"
-            :route="buildRoutes[0]" :augments="displayAugments" :loading="championDataLoading"
+            :routes="buildRoutes" :items="itemsData" :owned-items="guideItems"
+            :version="itemVersion" :game-time-seconds="guideRequest?.gameState?.gameTimeSeconds"
+            :augments="displayAugments" :owned-augments="guideRequest?.myAugments" :loading="championDataLoading"
             :item-name="getItemName" :item-icon="getItemIconUrl" />
         </div>
       </div>
@@ -473,7 +478,7 @@
 
             <!-- 实时决策 Tab -->
             <div v-if="!isSidePanel && activeTab === 'advisor'" class="tab-panel">
-              <LiveAdvisorPanel :champion-id="championId ? Number(championId) : null" :local-augments="displayAugments" />
+              <LiveAdvisorPanel :champion-id="championId ? Number(championId) : null" :local-augments="displayAugments" :local-trios="augmentTrios" :shop="localShop" />
             </div>
           </div>
         </div>
@@ -561,6 +566,7 @@ import PatchTrendsPanel from './PatchTrendsPanel.vue'
 import LiveAdvisorPanel from './LiveAdvisorPanel.vue'
 import QuickGuideHeader from './live-advisor/QuickGuideHeader.vue'
 import InGameGuide from './InGameGuide.vue'
+import { indexShopItems } from '../service/item-recipe.ts'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps({
@@ -603,8 +609,11 @@ const augmentBase = ref([])
 const augmentStats = ref({})
 const buildData = ref(null)
 const itemsData = ref({})
+const itemVersion = ref('')
+const localShop = computed(() => ({ catalog: indexShopItems(itemsData.value), version: itemVersion.value }))
 const championLinks = ref({})
 const displayAugments = ref([])
+const augmentTrios = ref([])
 const benchPreviewRecommendation = ref(null)
 const unsubscribeEvents = []
 const itemSetApplying = ref(false)
@@ -957,6 +966,7 @@ const applyFallbackChampionData = (data) => {
   }
   augmentBase.value = []
   augmentStats.value = {}
+  augmentTrios.value = []
   buildData.value = null
   itemsData.value = {}
   championLinks.value = data?.championLinks || {
@@ -977,6 +987,24 @@ const filteredAugments = computed(() => {
 })
 
 const buildRoutes = computed(() => createBuildRoutes(buildData.value))
+const guideSnapshot = ref(null)
+let guideRevision = -1
+const guideRequest = computed(() => {
+  const snapshot = guideSnapshot.value
+  if (isQuickGuidePreview.value || snapshot?.source !== 'live-client' ||
+      snapshot.summary.myChampionId !== Number(championId.value)) return null
+  return snapshot.request
+})
+const guideItems = computed(() => guideRequest.value
+  ? guideSnapshot.value.inventory?.itemIds ?? guideRequest.value.myItems
+  : undefined)
+
+function updateGuideSession(state) {
+  if (!state || state.revision <= guideRevision) return
+  guideRevision = state.revision
+  guideSnapshot.value = state.snapshot
+  adviceReady.value = Boolean(state.result?.success && guideRequest.value && inGameTab.value !== 'advisor')
+}
 
 const hasBuildRecommendations = computed(() => buildRoutes.value.length > 0)
 
@@ -1078,6 +1106,7 @@ const showOverlay = async (data) => {
   error.value = null
   championStats.value = null
   patchEvidence.value = null
+  augmentTrios.value = []
   buildData.value = null
   itemsData.value = {}
   championLinks.value = {}
@@ -1197,8 +1226,10 @@ const showOverlay = async (data) => {
       patchEvidence.value = result.data.patchEvidence || null
       augmentBase.value = augments
       augmentStats.value = augStats
+      augmentTrios.value = Array.isArray(result.data.augmentTrios) ? result.data.augmentTrios : []
       buildData.value = { builds: Array.isArray(builds) ? builds : [] }
-      itemsData.value = items
+      itemsData.value = items ?? {}
+      itemVersion.value = result.dataVersion || ''
       championNameData.value = nameData || null
       championLinks.value = linksData || {}
 
@@ -1309,6 +1340,7 @@ const closeOverlay = (reason = 'manual') => {
   championDataLoading.value = false
   champSelectMode.value = false
   benchPreviewRecommendation.value = null
+  augmentTrios.value = []
   augmentBase.value = []
   augmentStats.value = {}
   buildData.value = null
@@ -1430,10 +1462,13 @@ onMounted(() => {
     logOverlayInfo('game-started received; champion insight visibility handled by main process')
   }))
 
-  if (!isSidePanel.value) unsubscribeEvents.push(electronAPI.events.on('live-advisor-session-changed', state => {
-    adviceReady.value = Boolean(state.result?.success && state.snapshot?.source === 'live-client' &&
-      state.snapshot.summary.myChampionId === Number(championId.value) && inGameTab.value !== 'advisor')
-  }))
+  if (!isSidePanel.value) {
+    unsubscribeEvents.push(electronAPI.events.on('live-advisor-session-changed', updateGuideSession))
+    // A lazily created popup may have missed the latest inventory event.
+    if (window.electronAPI?.liveAdvisor?.getSession) {
+      void electronAPI.liveAdvisor.getSession().then(updateGuideSession).catch(() => {})
+    }
+  }
 
   unsubscribeEvents.push(electronAPI.events.on('game-in-progress', () => {
     if (isSidePanel.value) {

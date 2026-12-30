@@ -41,6 +41,13 @@ function detail(championId = 103, locale: SupportedDataLocale = 'zh-CN') {
     championName: { nameCN: stats.name, nameEN: stats.name },
     augments: [{ id: 1002, name: `${locale} augment`, rarity: 'kGold' }],
     augmentStats: { 1002: { win_rate: 0.55, tier: 2 } },
+    augmentTrios: [
+      { augmentIds: ['10', '11', '1003'], winRate: 0.64, games: 154, augments: [{ name: 'One' }, { name: 'Two' }, { name: 'Three' }] },
+      { augmentIds: [10, 12, 1003], winRate: 1, games: 1 },
+      { augmentIds: [10, 10, 1002], winRate: 1, games: 200 },
+      { augmentIds: [10, 11, 1002], winRate: null, games: 200 },
+      { augmentIds: [10, 1002, 1004], winRate: 0.95, games: 200 },
+    ],
     builds: [{ coreItems: [{ itemIds: [3084, 3111, 2502], games: 100, winRate: 0.55 }] }],
     items: {},
   } }
@@ -200,6 +207,31 @@ describe('champion detail tabs', () => {
     expect(handlers.has('live-advisor-key-status-changed')).toBe(true)
   })
 
+  it('uses only the latest matching live inventory, and clears it between games', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor })
+    const initial = deferred<unknown>()
+    liveAdvisor.getSession.mockReturnValueOnce(initial.promise)
+    const { view } = await render()
+    handlers.get('for-popup')!({ championId: 103, presentation: 'in-game' })
+    await flushPromises()
+    const guide = view.get('[data-testid="in-game-guide"]')
+    const update = handlers.get('live-advisor-session-changed')!
+    const snapshot = { source: 'live-client', summary: { myChampionId: 103 }, request: { myItems: [3084], myAugments: [1002] } }
+    update({ revision: 3, snapshot })
+    initial.resolve({ revision: 2, snapshot: null })
+    await flushPromises()
+    expect(guide.text()).toContain('还需购买的核心装备')
+    expect(guide.text()).not.toMatch(/3084|zh-CN augment/)
+    expect(guide.text()).toContain('3111')
+    for (const [index, other] of [{ ...snapshot, summary: { myChampionId: 22 } }, { ...snapshot, source: 'sample' }, null].entries()) {
+      update({ revision: 4 + index, snapshot: other })
+      await flushPromises()
+      expect(guide.text()).toContain('3084')
+      expect(guide.text()).toContain('zh-CN augment')
+    }
+    expect(liveAdvisor.analyze).not.toHaveBeenCalled()
+  })
+
   it('shows online advice beside the build and replaces stale choices with the current local candidates', async () => {
     vi.stubGlobal('electronAPI', { liveAdvisor })
     liveAdvisor.getKeyStatus.mockResolvedValue({ success: false })
@@ -228,6 +260,9 @@ describe('champion detail tabs', () => {
     expect(compact.text()).toContain('Advice item')
     expect(compact.text()).toContain('zh-CN augment')
     expect(compact.text()).not.toContain('Advice augment')
+    update({ revision: 3, snapshot: { ...snapshot, capturedAt: 102, request: { myItems: [3031] } } })
+    await flushPromises()
+    expect(compact.text()).not.toContain('Advice item')
     expect(liveAdvisor.analyze).not.toHaveBeenCalled()
   })
 
@@ -273,6 +308,34 @@ describe('champion detail tabs', () => {
     expect(panel.text()).toContain('候选海克斯 · 本英雄胜率')
     expect(panel.findAll('li')).toHaveLength(3)
     expect(panel.findAll('li')[0].text()).toContain('55.0%')
+    expect(liveAdvisor.analyze).not.toHaveBeenCalled()
+  })
+
+  it('shows the largest exact trio sample without reranking, and removes it on reroll', async () => {
+    vi.stubGlobal('electronAPI', { liveAdvisor })
+    liveAdvisor.getKeyStatus.mockResolvedValue({ success: false })
+    liveAdvisor.getMatchSnapshot.mockResolvedValue({ success: true, data: null })
+    const { view } = await render()
+    handlers.get('for-popup')!({ championId: 103, presentation: 'in-game' })
+    await flushPromises()
+    await view.findAll('.in-game-tabs .tab-btn')[1].trigger('click')
+    await flushPromises()
+    const panel = view.getComponent(LiveAdvisorPanel)
+    const send = async (revision: number, myAugments: number[], candidateAugments: number[]) => {
+      handlers.get('live-advisor-session-changed')!({ revision, trigger: 'augments', analyzing: false, result: null,
+        snapshot: { source: 'live-client', capturedAt: revision, summary: { myChampionId: 103, candidateAugmentCount: candidateAugments.length },
+          request: { myAugments, candidateAugments } },
+      })
+      await flushPromises()
+    }
+    await send(1, [10], [1002, 1003, 1004])
+    expect(panel.text()).not.toContain('命中三组合')
+    await send(2, [10, 11, 12], [1003, 1002, 1004])
+    expect(panel.findAll('li')[0].text()).toContain('55.0%')
+    expect(panel.findAll('li')[1].text()).toContain('One + Two + Three（64.0% · 154 场）')
+    expect(panel.text().match(/命中三组合/g)).toHaveLength(1)
+    await send(3, [10, 11], [1002, 1004])
+    expect(panel.text()).not.toContain('命中三组合')
     expect(liveAdvisor.analyze).not.toHaveBeenCalled()
   })
 

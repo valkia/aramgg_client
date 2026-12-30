@@ -25,7 +25,10 @@
           :class="index === 0 ? 'border border-[#c29c6d]/40 bg-[#c29c6d]/10' : ''"
         >
           <img v-if="candidate.row?.iconPath" :src="getAugmentIconUrl(candidate.row.iconPath)" alt="" class="h-6 w-6 shrink-0 rounded">
-          <span class="min-w-0 flex-1 truncate">{{ candidate.row?.name || t('matchHistory.augmentFallback', { id: candidate.id }) }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="truncate">{{ candidate.row?.name || t('matchHistory.augmentFallback', { id: candidate.id }) }}</div>
+            <div v-if="candidate.trio" class="text-[10px] text-[var(--lol-muted)]">{{ t('liveAdvisor.trioHit', candidate.trio) }}</div>
+          </div>
           <span class="shrink-0 tabular-nums" :class="index === 0 ? 'font-semibold text-[var(--lol-gold-2)]' : 'text-[var(--lol-muted)]'">
             {{ candidate.row?.winRate == null ? t('augment.unavailable') : formatPercent(candidate.row.winRate) }}
           </span>
@@ -70,13 +73,10 @@ import { getAugmentIconUrl } from '../../service/cdn'
 import { formatPercent } from '../../service/overlay-formatters.ts'
 import type { TierAugmentPick } from './LiveAdvisorQuickCard.vue'
 
-export interface LocalCandidateRow {
-  id: number
-  row?: { name?: string; iconPath?: string; winRate?: number | null }
-}
+import type { sortLocalAugmentCandidates } from './tier-augment-picks.ts'
 
 defineProps<{
-  candidates: LocalCandidateRow[]
+  candidates: ReturnType<typeof sortLocalAugmentCandidates>
   tierPicks: TierAugmentPick[]
   allAugmentsOwned: boolean
   staleAdvice: boolean
