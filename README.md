@@ -127,6 +127,12 @@ curl -fsSL 'https://data.dtodo.cn/api/v1/zh-CN/config.json'
 
 可根据返回的 `dataVersion` 判断是否需要刷新缓存。查询英雄详情等受保护接口前，请先[申请个人 Key](https://data.dtodo.cn/developer.html?locale=zh-CN)，并查阅[接口文档与字段说明](https://data.dtodo.cn/api/v1/zh-CN/docs/cf-data-api.md)。
 
+## 许可与贡献
+
+维护者有权授权的客户端原创源码采用 [MPL-2.0](./LICENSE)，允许商用。**4 个历史 PR 的外部原创贡献尚未确认授权，明确排除在本次授权之外。** 再分发前请核对[适用范围、例外和对应源码](./LICENSING.md)。
+
+[贡献指南](./CONTRIBUTING.md) · [第三方声明](./THIRD_PARTY_NOTICES.md) · [品牌使用](./TRADEMARK.md) · [API 服务条款](./API_TERMS.md)
+
 ## 本地开发
 
 建议与 CI 保持一致，使用 Node.js `22.18.0` 和 npm 10。macOS 还需安装 Xcode Command Line Tools。

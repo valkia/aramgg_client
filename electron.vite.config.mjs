@@ -99,6 +99,7 @@ export default defineConfig({
     publicDir: path.resolve(import.meta.dirname || process.cwd(), 'public'),
     build: {
       outDir: path.resolve(import.meta.dirname || process.cwd(), 'dist'),
+      license: { fileName: 'THIRD_PARTY_RENDERER.md' },
       sourcemap: false,
       rollupOptions: {
         input: {

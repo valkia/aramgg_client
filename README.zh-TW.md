@@ -129,6 +129,12 @@ curl -fsSL 'https://data.dtodo.cn/api/v1/zh-TW/config.json'
 
 可依回傳的 `dataVersion` 判斷是否需要更新快取。查詢英雄詳細資料等受保護的端點前，請先[申請個人金鑰](https://data.dtodo.cn/developer.html?locale=zh-TW)，並參閱 [API 文件與欄位說明](https://data.dtodo.cn/api/v1/zh-TW/docs/cf-data-api.md)。
 
+## 授權與貢獻
+
+維護者有權授權的用戶端原創程式碼採用 [MPL-2.0](./LICENSE)，允許商業使用。**4 個早期 PR 的外部原創貢獻尚未確認授權，明確排除在本次授權之外。** 再散布前請查閱[適用範圍、例外與對應原始碼](./LICENSING.md)。
+
+[貢獻指南](./CONTRIBUTING.md) · [第三方聲明](./THIRD_PARTY_NOTICES.md) · [品牌使用](./TRADEMARK.md) · [API 服務條款](./API_TERMS.md)
+
 ## 開發與技術文件
 
 - [本機開發、建置與測試（英文）](./README.en.md#develop-locally) · [技術文件與發行流程（英文）](./README.en.md#documentation)

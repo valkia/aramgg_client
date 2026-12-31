@@ -129,6 +129,12 @@ curl -fsSL 'https://data.dtodo.cn/api/v1/ko/config.json'
 
 응답의 `dataVersion`을 보고 캐시를 갱신할지 결정하세요. 챔피언 상세 정보처럼 인증이 필요한 API를 호출하기 전에 [개인 키를 발급](https://data.dtodo.cn/developer.html?locale=ko)받고 [API 문서와 필드 설명](https://data.dtodo.cn/api/v1/ko/docs/cf-data-api.md)을 확인하세요.
 
+## 라이선스 및 기여
+
+관리자가 라이선스를 부여할 권한이 있는 클라이언트 원본 코드는 [MPL-2.0](./LICENSE)에 따라 상업적으로도 사용할 수 있습니다. **기존 PR 4건의 외부 기여분은 허가가 확인되지 않아 이번 라이선스 적용 대상에서 제외됩니다.** 재배포 전에 [적용 범위, 예외 및 해당 소스 코드](./LICENSING.md)를 확인하세요.
+
+[기여 안내](./CONTRIBUTING.md) · [제3자 고지](./THIRD_PARTY_NOTICES.md) · [브랜드 사용](./TRADEMARK.md) · [API 이용 약관](./API_TERMS.md)
+
 ## 개발 및 기술 문서
 
 - [로컬 개발, 빌드 및 테스트 (영어)](./README.en.md#develop-locally) · [기술 문서 및 릴리스 절차 (영어)](./README.en.md#documentation)

@@ -3,6 +3,7 @@
   "version": "0.2.30",
   "description": "Electron companion for League of Legends ARAM recommendations and augment OCR.",
   "author": "ARAMGG",
+  "license": "MPL-2.0",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
@@ -52,6 +53,7 @@
     ],
     "files": [
       "dist/**/*",
+      "!dist/THIRD_PARTY_RENDERER.md",
       "dist-electron/**/*",
       "!**/*.map",
       "!**/*.d.ts",
@@ -67,6 +69,24 @@
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
     ],
     "extraResources": [
+      {
+        "from": "dist/THIRD_PARTY_RENDERER.md",
+        "to": "licenses/THIRD_PARTY_RENDERER.md"
+      },
+      {
+        "from": ".",
+        "to": "licenses",
+        "filter": [
+          "LICENSE",
+          "LICENSING.md",
+          "TRADEMARK.md",
+          "THIRD_PARTY_NOTICES.md",
+          "API_TERMS.md",
+          "public/third-party/rank-analysis-LICENSE.txt",
+          "public/fonts/anton/OFL.txt",
+          "resources/paddleocr/rec-ko/LICENSE"
+        ]
+      },
       {
         "from": "resources/paddleocr",
         "to": "paddleocr"

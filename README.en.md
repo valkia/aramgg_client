@@ -127,6 +127,12 @@ curl -fsSL 'https://data.dtodo.cn/api/v1/en/config.json'
 
 Use the returned `dataVersion` to decide when to refresh your cache. For protected endpoints such as champion details, [get a personal key](https://data.dtodo.cn/developer.html?locale=en) and consult the [API reference](https://data.dtodo.cn/api/v1/en/docs/cf-data-api.md).
 
+## License and contributions
+
+Original client code that the maintainers have the right to license is available under [MPL-2.0](./LICENSE), including for commercial use. **External contributions in four earlier PRs are excluded pending permission.** Check the [scope, exceptions and corresponding source](./LICENSING.md) before redistributing a build.
+
+[Contributing](./CONTRIBUTING.md) · [Third-party notices](./THIRD_PARTY_NOTICES.md) · [Branding](./TRADEMARK.md) · [API terms](./API_TERMS.md)
+
 ## Develop locally
 
 Use Node.js `22.18.0` and npm 10 to match CI. On macOS, install Xcode Command Line Tools as well.
