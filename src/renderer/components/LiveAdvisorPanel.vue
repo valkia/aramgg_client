@@ -75,7 +75,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { observePaintedAdvice } from './live-advisor/painted.ts'
 import { useI18n } from 'vue-i18n'
 import { mapClientLocaleToApiLocale } from '../../shared/api-locale'
@@ -115,6 +115,7 @@ const props = defineProps<{
   localAugments?: LocalAugment[]
   localTrios?: LocalAugmentTrio[]
   shop?: LocalShop
+  session?: LiveAdvisorSessionUpdate | null
   compact?: boolean
   preview?: boolean
 }>()
@@ -124,14 +125,14 @@ const keyChecked = ref(false)
 const keyStatus = ref<LiveAdvisorKeyStatus>({
   configured: false, maskedKey: null, encryptionAvailable: false, storageMode: 'none', apiOrigin: 'https://data.dtodo.cn',
 })
-const snapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
+const snapshot = shallowRef<LiveAdvisorMatchSnapshot | null>(null)
 const loadingSnapshot = ref(false)
 const manualAnalyzing = ref(false)
 const sessionAnalyzing = ref(false)
 const analyzing = computed(() => manualAnalyzing.value || sessionAnalyzing.value)
 const trigger = ref<LiveAdvisorTrigger | null>(null)
-const advice = ref<LiveAdvisorResponse | null>(null)
-const adviceSnapshot = ref<LiveAdvisorMatchSnapshot | null>(null)
+const advice = shallowRef<LiveAdvisorResponse | null>(null)
+const adviceSnapshot = shallowRef<LiveAdvisorMatchSnapshot | null>(null)
 const shopping = computed(() => advice.value && snapshot.value?.source === 'live-client' &&
   adviceSnapshot.value?.source === 'live-client' &&
   snapshot.value.summary.myChampionId === adviceSnapshot.value.summary.myChampionId
@@ -140,7 +141,7 @@ const shopping = computed(() => advice.value && snapshot.value?.source === 'live
 const currentAdvice = computed(() => shopping.value?.advice ?? advice.value)
 const quota = ref<LiveAdvisorQuotaInfo | null>(null)
 const quotaPaused = ref(false)
-const lastResult = ref<LiveAdvisorAnalyzeResult | null>(null)
+const lastResult = shallowRef<LiveAdvisorAnalyzeResult | null>(null)
 const selectedPreset = ref<LiveAdvisorSamplePreset>('high-heal')
 const copiedDiagnostics = ref(false)
 const errorMessage = ref('')
@@ -215,7 +216,7 @@ async function loadInitialState() {
   const statusRes = await electronAPI.liveAdvisor.getKeyStatus()
   if (!keyChecked.value && statusRes.success && statusRes.data) keyStatus.value = statusRes.data
   keyChecked.value = true
-  if (!props.compact && !snapshot.value) await refreshSnapshot()
+  if (props.session === undefined && !props.compact && !snapshot.value) await refreshSnapshot()
 }
 
 function updateSnapshot(next: LiveAdvisorMatchSnapshot | null | undefined) {
@@ -343,9 +344,18 @@ function openDeveloperPortal() {
 }
 
 watch(() => props.championId, () => {
-  advice.value = null; adviceSnapshot.value = null; lastResult.value = null; errorMessage.value = ''
-  if (!props.compact) void refreshSnapshot()
+  snapshot.value = null; advice.value = null; adviceSnapshot.value = null; lastResult.value = null; errorMessage.value = ''
+  if (props.session === undefined && !props.compact) void refreshSnapshot()
+  if (props.session && !props.preview) {
+    sessionRevision = -1
+    applySession(props.session)
+  }
 })
+
+// The in-game guide already has a session subscription and a matching inventory snapshot.
+watch(() => props.session, state => {
+  if (state && !props.preview) applySession(state)
+}, { immediate: true })
 
 onMounted(() => {
   if (props.preview || !hasLiveAdvisorApi()) return
@@ -354,7 +364,7 @@ onMounted(() => {
     const errorCode = lastResult.value?.errorCode
     if (errorCode === 'missing_api_key' || errorCode === 'invalid_api_key') errorMessage.value = ''
   }))
-  if (typeof window.electronAPI?.liveAdvisor?.getSession === 'function') {
+  if (props.session === undefined && typeof window.electronAPI?.liveAdvisor?.getSession === 'function') {
     unsubscribe.push(electronAPI.events.on('live-advisor-session-changed', applySession))
     void electronAPI.liveAdvisor.getSession().then(applySession).catch(() => {})
   }

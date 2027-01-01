@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LiveAdvisorSessionUpdate } from '../../src/shared/live-advisor-types.ts'
 
 const mocks = vi.hoisted(() => ({
   store: new Map<string, unknown>(),
@@ -27,7 +28,10 @@ vi.mock('electron', async () => {
     isVisibleOnAllWorkspaces() { return false }
     setVisibleOnAllWorkspaces = vi.fn()
     setIgnoreMouseEvents = vi.fn()
-    setFocusable = vi.fn()
+    isFocusable() { return this.options.focusable }
+    setFocusable = vi.fn((focusable: boolean) => { this.options.focusable = focusable })
+    isFocused = vi.fn(() => false)
+    blur = vi.fn()
     showInactive() { this.show() }
     moveTop = vi.fn()
     webContents = Object.assign(new EventEmitter(), {
@@ -96,6 +100,30 @@ async function setup() {
 const macLevel = (onTop: boolean) => process.platform === 'darwin' ? [onTop ? 1 : 0] : []
 
 describe('champion window preferences', () => {
+  it('隐藏时只保留最新一帧，显示时补发，结束对局时清掉尚未显示的建议', async () => {
+    const { manager, popup } = await setup()
+    const update = (revision: number, reset = false) => {
+      const snapshot = reset ? null : {
+        source: 'live-client', capturedAt: revision, locale: 'zh-CN', request: { myChampion: 119 },
+        summary: { myChampionId: 119, myChampionName: null, allyCount: 4, enemyCount: 5, myItemCount: 2,
+          enemyItemCount: 5, myAugmentCount: 0, candidateAugmentCount: 0, gold: 500, gameTimeSeconds: 60, killsDiff: 0 },
+      } satisfies LiveAdvisorSessionUpdate['snapshot']
+      manager.notifyLiveAdvisorSession({ revision, snapshot, trigger: null, analyzing: false, quotaResetAt: null, result: null }, false)
+    }
+    update(1)
+    update(2)
+    expect(popup.webContents.send).not.toHaveBeenCalled()
+    popup.showInactive()
+    expect(popup.webContents.send).toHaveBeenCalledExactlyOnceWith('live-advisor-session-changed', expect.objectContaining({ revision: 2 }))
+    update(3)
+    expect(popup.webContents.send).toHaveBeenLastCalledWith('live-advisor-session-changed', expect.objectContaining({ revision: 3 }))
+    popup.hide()
+    update(4)
+    update(5, true)
+    popup.showInactive()
+    expect(popup.webContents.send).toHaveBeenCalledTimes(3)
+    expect(popup.webContents.send).toHaveBeenLastCalledWith('live-advisor-session-changed', expect.objectContaining({ revision: 5, snapshot: null }))
+  })
   it.each([undefined, 'zh-CN', 'zh-TW', 'en-US', 'ko-KR'])('韩语系统仅在首次启动时自动选择韩语，保留已有偏好 %s', async stored => {
     if (stored) mocks.store.set('app.locale', stored)
     await setup()
@@ -103,52 +131,74 @@ describe('champion window preferences', () => {
     expect(mocks.store.get('app.locale')).toBe(stored ?? 'ko-KR')
   })
 
-  it('自动建议整窗透传，光标经过原速查标题位置也不拦截输入', async () => {
+  it.each(['tab', 'advisor'] as const)('%s 整窗透传，光标经过标题也不拦截输入或轮询指针', async mode => {
     vi.useFakeTimers()
     const { manager, popup } = await setup()
     try {
       manager.applyPopupWindowPreferences('InProgress')
-      manager.setPopupPresentation(true, true, true)
+      const timersBefore = vi.getTimerCount()
+      manager.setPopupPresentation(true, mode)
       popup.showInactive()
       const { x, y } = popup.getBounds()
       mocks.cursor = { x: x + 20, y: y + 18 }
       await vi.advanceTimersByTimeAsync(100)
       manager.setQuickGuideDragging(true)
+      expect(vi.getTimerCount()).toBe(timersBefore)
       expect(manager.getPopupPresentation().dragging).toBe(false)
-      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
       expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
     } finally { popup.hide(); vi.useRealTimers() }
   })
-  it('uses transparent compact bounds for click-through and restores interaction for the details window', async () => {
+  it('手动打开局内详情仅恢复鼠标操作，局外才恢复键盘焦点', async () => {
     const { manager, popup } = await setup()
     expect((popup as any).options).toMatchObject({ transparent: true, resizable: false })
     manager.applyPopupWindowPreferences('InProgress')
-    manager.setPopupPresentation(true, true)
+    manager.setPopupPresentation(true, 'quick')
     popup.showInactive()
     expect(popup.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 304, height: 432 }))
-    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
     expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
 
     manager.showPopupWindowManually()
     expect(popup.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ width: 336, height: 540 }))
-    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
-    expect(popup.setFocusable).toHaveBeenLastCalledWith(true)
+    expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+    expect(popup.isFocusable()).toBe(false)
+    expect(popup.focus).not.toHaveBeenCalled()
+    popup.hide()
+    expect(popup.isFocusable()).toBe(false)
+    manager.applyPopupWindowPreferences('EndOfGame')
+    manager.showPopupWindowManually()
+    expect(popup.isFocusable()).toBe(true)
+    expect(popup.focus).toHaveBeenCalledOnce()
+  })
+
+  it('已聚焦的选人攻略在进入游戏时主动失焦，保留用户的常驻显示设置', async () => {
+    mocks.store.set('championInsight.hideOnGameStart', false)
+    const { manager, popup } = await setup()
+    popup.show()
+    vi.mocked(popup.isFocused).mockReturnValueOnce(true)
+    manager.applyPopupWindowPreferences('GameStart')
+    expect(popup.isVisible()).toBe(true)
+    expect(popup.blur).toHaveBeenCalledOnce()
+    expect(popup.isFocusable()).toBe(false)
+    manager.applyPopupWindowPreferences('InProgress')
+    expect(popup.isFocusable()).toBe(false)
   })
 
   it('only gives the quick header mouse input and retains its dragged position', async () => {
     vi.useFakeTimers()
     const { manager, popup } = await setup()
     try {
-      manager.setPopupPresentation(true, true)
+      manager.setPopupPresentation(true, 'quick')
       popup.showInactive()
       const { x, y } = popup.getBounds()
       mocks.cursor = { x: x + 20, y: y + 18 }
       await vi.advanceTimersByTimeAsync(33)
-      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false, { forward: true })
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
       expect(popup.setFocusable).toHaveBeenLastCalledWith(false)
       mocks.cursor = { x: x + 20, y: y + 80 }
       await vi.advanceTimersByTimeAsync(33)
-      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      expect(popup.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
 
       mocks.cursor = { x: x + 20, y: y + 18 }
       manager.setQuickGuideDragging(true)
@@ -158,7 +208,7 @@ describe('champion window preferences', () => {
       manager.setQuickGuideDragging(false)
       expect(mocks.store.get('windows.quickGuidePosition')).toEqual({ x: x + 120, y: y + 40 })
       popup.hide()
-      manager.setPopupPresentation(true, true)
+      manager.setPopupPresentation(true, 'quick')
       expect(popup.getBounds()).toMatchObject({ x: x + 120, y: y + 40 })
     } finally {
       popup.hide()

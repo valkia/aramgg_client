@@ -42,7 +42,7 @@ vi.mock('../../src/main/auto-screenshot-service.ts', () => ({
 }))
 vi.mock('../../src/main/modules/app-store.ts', () => ({ default: m.store }))
 vi.mock('../../src/main/modules/logger.ts', () => ({ default: { debug: vi.fn(), warn: vi.fn() } }))
-vi.mock('../../src/main/modules/window-manager.ts', () => ({ notifyAllWindows: m.notify }))
+vi.mock('../../src/main/modules/window-manager.ts', () => ({ notifyAllWindows: m.notify, notifyLiveAdvisorSession: vi.fn() }))
 vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.showGuide }))
 vi.mock('../../src/main/services/lcu/lcu-service.ts', () => ({
   getLCUServiceInstance: () => ({ getLiveClientAllGameData: async () => ({ status: 200, data: {

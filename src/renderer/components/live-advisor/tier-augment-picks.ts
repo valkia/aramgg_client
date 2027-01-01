@@ -62,6 +62,7 @@ export function sortLocalAugmentCandidates(
   ownedIds: number[] = [],
   trios: LocalAugmentTrio[] = [],
 ) {
+  if (!candidateIds.length) return []
   const rows = new Map(localAugments?.map(row => [Number(row.augmentId ?? row.id), row]))
   const owned = new Set(ownedIds)
   const matches = new Map<number, { names: string; wr: string; games: number }>()

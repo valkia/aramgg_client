@@ -1,6 +1,6 @@
 import { itemFamily } from '../../shared/owned-items.ts'
 import { conflictsWithItems, lateStackRisk, type ShopContext } from '../../shared/item-rules.ts'
-import { indexShopItems, isMajorItem, quoteRecipe, type ShopItem } from './item-recipe.ts'
+import { indexShopItems, isMajorItem, quoteRecipe, type ShopCatalog, type ShopItem } from './item-recipe.ts'
 
 type ItemId = number | string
 type BuildRoute = {
@@ -12,21 +12,18 @@ type BuildRoute = {
 
 /** Keep a single build and its skill order. Ties follow the existing popularity order. */
 export function selectGuideBuild<T extends BuildRoute>(
-  routes: T[], ownedIds: number[], items: Record<string, ShopItem> | ShopItem[],
+  routes: T[], ownedIds: number[], items: ShopCatalog | Record<string, ShopItem> | ShopItem[],
   context: ShopContext = {},
 ) {
   const owned = new Set(ownedIds.map(itemFamily))
-  const catalog = indexShopItems(items)
+  const catalog = items instanceof Map ? items : indexShopItems(items)
   const purchaseId = (id: ItemId): ItemId => {
     const base = itemFamily(id)
     return catalog.get(Number(id))?.inStore === false && catalog.get(base)?.inStore === true ? base : id
   }
-  const boots = new Set<number>()
-  for (const [id, item] of catalog) {
-    if (id !== 1001 && item.categories?.includes('Boots')) boots.add(id)
-  }
-  const hasBoots = ownedIds.some(id => boots.has(id))
-  const covered = (id: ItemId) => owned.has(itemFamily(id)) || (hasBoots && boots.has(Number(id)))
+  const isBoots = (id: ItemId) => Number(id) !== 1001 && catalog.get(Number(id))?.categories?.includes('Boots')
+  const hasBoots = ownedIds.some(isBoots)
+  const covered = (id: ItemId) => owned.has(itemFamily(id)) || (hasBoots && isBoots(id))
   let route = routes[0]
   let combination: ItemId[] = []
   let individual = false
@@ -68,11 +65,11 @@ export function selectGuideBuild<T extends BuildRoute>(
       const core = ids.slice(0, 3)
       if (!core.length && !conflicts) continue
       // Boots alone do not determine a champion's build path.
-      const hits = new Set(core.filter(id => !boots.has(Number(id)) && owned.has(itemFamily(id))).map(itemFamily)).size
+      const hits = new Set(core.filter(id => !isBoots(id) && owned.has(itemFamily(id))).map(itemFamily)).size
       // Break ties by the largest investment in a single unfinished item.
       // Summing quotes would spend the same component on several items.
       const credit = Math.max(0, ...core.map(id =>
-        covered(id) || boots.has(Number(id)) ? 0 : quote(id)?.discount ?? 0))
+        covered(id) || isBoots(id) ? 0 : quote(id)?.discount ?? 0))
       if (hits > best || (hits === best && (conflicts < blocked || (conflicts === blocked && credit > bestCredit)))) {
         best = hits
         blocked = conflicts

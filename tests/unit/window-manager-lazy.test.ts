@@ -23,6 +23,9 @@ vi.mock('electron', async () => {
     }
     isDestroyed() { return this.destroyed }
     isVisible() { return false }
+    isFocused() { return false }
+    isFocusable() { return this.options.focusable }
+    setFocusable(value: boolean) { this.options.focusable = value }
     isMinimized() { return false }
     setAlwaysOnTop = vi.fn()
     setBounds = vi.fn()
@@ -146,6 +149,7 @@ describe('auxiliary window loading', () => {
       markRendererReady(window.webContents)
     }
     const [popup, floating, sidePanel] = await loading
+    expect(sidePanel.isFocusable()).toBe(false)
     if (process.platform === 'darwin') {
       expect(floating.options.type).toBe('panel')
       expect(sidePanel.options.type).toBe('panel')

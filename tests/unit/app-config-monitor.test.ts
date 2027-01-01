@@ -44,6 +44,7 @@ vi.mock('../../src/main/modules/window-manager.ts', () => ({
   getPopupWindow: () => null, getFloatingWindow: () => null, getAugmentSidePanelWindow: () => null,
   toggleMainWindow: vi.fn(), applyPopupWindowLayout: vi.fn(), applyPopupWindowPreferences: mocks.applyPopupPreferences,
   notifyAllWindows: mocks.notify,
+  notifyLiveAdvisorSession: vi.fn(),
   allowMainWindowClose: mocks.allowClose,
 }))
 vi.mock('../../src/main/screenshot.ts', () => ({ getLolGameStatus: async () => ({ isGameOpen: false }) }))

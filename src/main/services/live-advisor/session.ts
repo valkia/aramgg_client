@@ -15,7 +15,7 @@ import { getDataLocale } from '../../data-loader.ts'
 import autoScreenshotService from '../../auto-screenshot-service.ts'
 import store from '../../modules/app-store.ts'
 import logger from '../../modules/logger.ts'
-import { notifyAllWindows } from '../../modules/window-manager.ts'
+import { notifyAllWindows, notifyLiveAdvisorSession } from '../../modules/window-manager.ts'
 import { showCurrentChampionGuide } from '../../modules/champion-guide.ts'
 import { getLCUServiceInstance } from '../lcu/lcu-service.ts'
 import type { PostGameSharePosterData } from '../post-game-share.ts'
@@ -181,7 +181,7 @@ export function clearLiveAdvisorRecaps(expected: unknown) {
 function publish(update: Partial<LiveAdvisorSessionUpdate>) {
   const previous = sessionState()
   state = { ...previous, ...update, revision: previous.revision + 1 }
-  notifyAllWindows('live-advisor-session-changed', state)
+  notifyLiveAdvisorSession(state, state.quotaResetAt !== previous.quotaResetAt)
 }
 
 function saveRecap(current: Match, replaces?: number) {
@@ -535,7 +535,7 @@ async function runAnalysis(
         }
       }
     }
-    if (isCurrent(current)) publish({ result, snapshot: current.snapshot })
+    if (isCurrent(current)) publish({ result, snapshot: current.snapshot, analyzing: false })
     if (autoTrigger && result.success && result.snapshot?.source === 'live-client' &&
         (result.data?.itemRecommendation?.nextItems.length || result.data?.augmentRecommendation?.candidates.some(choice => choice.found))) {
       const advised = result.snapshot
@@ -563,12 +563,12 @@ async function runAnalysis(
   } catch (error) {
     logger.warn('[live-advisor] analysis interrupted', (error as Error).message)
     const result = { success: false, errorCode: 'upstream_error' } as const
-    if (current && isCurrent(current)) publish({ result })
+    if (current && isCurrent(current)) publish({ result, analyzing: false })
     return result
   } finally {
     analysisInFlight = false
     if (current && isCurrent(current)) {
-      publish({ analyzing: false })
+      if (sessionState().analyzing) publish({ analyzing: false })
       if (canAnalyzeAutomatically(current)) wakePollNow(current)
     }
   }

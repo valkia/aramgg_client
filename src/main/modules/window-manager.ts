@@ -33,6 +33,7 @@ import {
     shouldShowAugmentTopOverlay,
 } from './user-preferences.ts'
 import { QUICK_GUIDE_HEADER_HEIGHT, type GameflowPhase } from '../../shared/ipc-contract.ts'
+import type { LiveAdvisorSessionUpdate } from '../../shared/live-advisor-types.ts'
 import { MAX_MATCH_DETAIL_WINDOWS, type OwnedMatchDetailSnapshot } from '../services/match-history/match-detail-snapshots.ts'
 import { getMacCaptureDiagnostics } from './mac-game-capture.ts'
 import { isWindowsGameFrontmost } from './windows-game-window.ts'
@@ -57,10 +58,10 @@ let mainWindow: BrowserWindow | null = null
 let popupWindow: BrowserWindow | null = null
 let popupGameflowPhase: GameflowPhase | null = null
 let popupOpenedManually = false
-// 局内速查正文点击穿透，只有标题栏接收鼠标。
-let popupClickThrough = false
-let automaticAdvice = false
+type PassiveGuide = 'quick' | 'tab' | 'advisor' | null
+let passiveGuide: PassiveGuide = null
 let popupRequestedVisible = false
+let pendingPopupSession: LiveAdvisorSessionUpdate | null = null
 let quickGuidePointerTimer: ReturnType<typeof setInterval> | null = null
 let quickGuideIgnoresMouse = true
 let quickGuideDrag: WindowPosition | null = null
@@ -127,19 +128,30 @@ function getDisplayForMainWindow() {
     return screen.getPrimaryDisplay()
 }
 
+function isInGame(phase = popupGameflowPhase): boolean {
+    return phase === 'GameStart' || phase === 'InProgress'
+}
+
+// Mouse interaction in the full guide must never redirect game keys to Chromium.
+function syncPopupFocus(window: BrowserWindow): void {
+    const focusable = !passiveGuide && !isInGame()
+    if (window.isFocusable?.() !== focusable) window.setFocusable?.(focusable)
+    // On macOS disabling focus alone does not release an already focused panel.
+    if (!focusable && window.isFocused()) window.blur()
+}
+
 function getPopupBounds(): Rectangle {
-    const savedPosition = parseWindowPosition(store.get(popupClickThrough ? QUICK_GUIDE_POSITION_KEY : POPUP_WINDOW_POSITION_KEY))
+    const savedPosition = parseWindowPosition(store.get(passiveGuide ? QUICK_GUIDE_POSITION_KEY : POPUP_WINDOW_POSITION_KEY))
     const display = savedPosition
         ? screen.getDisplayNearestPoint(savedPosition)
         : getDisplayForMainWindow()
     const area = display.workArea || display.bounds
-    const inGame = popupGameflowPhase === 'GameStart' || popupGameflowPhase === 'InProgress'
-    const size = popupClickThrough ? QUICK_GUIDE_WINDOW_SIZE : inGame ? IN_GAME_WINDOW_SIZE : POPUP_WINDOW_SIZE
+    const size = passiveGuide ? QUICK_GUIDE_WINDOW_SIZE : isInGame() ? IN_GAME_WINDOW_SIZE : POPUP_WINDOW_SIZE
     const width = Math.min(size.width, area.width)
     const height = Math.min(size.height, area.height)
     const rightAlignedX = area.x + area.width - width - 140
     const defaultPosition = {
-        x: popupClickThrough ? area.x + 20 : Math.max(area.x + 20, rightAlignedX),
+        x: passiveGuide ? area.x + 20 : Math.max(area.x + 20, rightAlignedX),
         y: area.y + Math.max(20, Math.round((area.height - height) / 2)),
     }
     const position = fitWindowPositionToWorkArea(
@@ -156,7 +168,7 @@ function getPopupBounds(): Rectangle {
 }
 
 function savePopupWindowPosition(): void {
-    if (!popupWindow || popupWindow.isDestroyed() || popupClickThrough) {
+    if (!popupWindow || popupWindow.isDestroyed() || passiveGuide) {
         return
     }
 
@@ -222,9 +234,9 @@ export function applyAugmentSidePanelWindowLayout() {
 export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupGameflowPhase): void {
     const previousPhase = popupGameflowPhase
     if (phase !== popupGameflowPhase) {
-        if (popupClickThrough) {
+        if (passiveGuide) {
             popupWindow?.hide()
-            setPopupClickThrough(false)
+            setPassiveGuide(null)
             popupOpenedManually = false
         }
         if (phase === 'GameStart' || phase === 'InProgress') popupOpenedManually = false
@@ -240,12 +252,12 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
         return
     }
 
-    const inGame = phase === 'GameStart' || phase === 'InProgress'
-    const wasInGame = previousPhase === 'GameStart' || previousPhase === 'InProgress'
-    if (wasInGame !== inGame) applyPopupWindowLayout(true)
+    syncPopupFocus(popupWindow)
+    const inGame = isInGame(phase)
+    if (isInGame(previousPhase) !== inGame) applyPopupWindowLayout(true)
     // 局内主动打开的攻略需要压在全屏游戏上方，不受“强制置顶”偏好限制。
     setOverlayAlwaysOnTop(popupWindow,
-        popupClickThrough || (popupOpenedManually && inGame) || shouldKeepChampionInsightOnTop(), 'popup')
+        !!passiveGuide || (popupOpenedManually && inGame) || shouldKeepChampionInsightOnTop(), 'popup')
     if (!popupOpenedManually && (!shouldShowChampionDetails() || (inGame && shouldHideChampionInsightOnGameStart())) &&
         popupWindow.isVisible()) {
         popupWindow.hide()
@@ -253,7 +265,8 @@ export function applyPopupWindowPreferences(phase: GameflowPhase | null = popupG
 }
 
 export function getPopupPresentation() {
-    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: popupClickThrough, dragging: quickGuideDrag !== null, automaticAdvice }
+    return { visible: popupRequestedVisible, explicit: popupOpenedManually, clickThrough: !!passiveGuide,
+        dragging: quickGuideDrag !== null, automaticAdvice: passiveGuide === 'advisor' }
 }
 
 function cursorOverQuickGuideHeader(cursor: WindowPosition, bounds: Rectangle): boolean {
@@ -262,7 +275,7 @@ function cursorOverQuickGuideHeader(cursor: WindowPosition, bounds: Rectangle): 
 }
 
 function updateQuickGuidePointer(window: BrowserWindow): void {
-    if (window.isDestroyed() || !window.isVisible() || !popupClickThrough) return
+    if (window.isDestroyed() || !window.isVisible() || passiveGuide !== 'quick') return
     const cursor = screen.getCursorScreenPoint()
     const bounds = window.getBounds()
     if (quickGuideDrag) {
@@ -277,13 +290,13 @@ function updateQuickGuidePointer(window: BrowserWindow): void {
     const ignore = !quickGuideDrag && !cursorOverQuickGuideHeader(cursor, bounds)
     if (ignore !== quickGuideIgnoresMouse) {
         quickGuideIgnoresMouse = ignore
-        window.setIgnoreMouseEvents(ignore, { forward: true })
+        window.setIgnoreMouseEvents(ignore)
     }
 }
 
 export function setQuickGuideDragging(active: boolean): void {
     const window = popupWindow
-    if (automaticAdvice || !popupClickThrough || !window || window.isDestroyed() || !window.isVisible()) return
+    if (passiveGuide !== 'quick' || !window || window.isDestroyed() || !window.isVisible()) return
     if (!active && quickGuideDrag) {
         const [x, y] = window.getPosition()
         quickGuideDrag = null
@@ -305,32 +318,28 @@ function stopQuickGuidePointer(): void {
 }
 
 function startQuickGuidePointer(window: BrowserWindow): void {
-    if (automaticAdvice || !popupClickThrough || quickGuidePointerTimer || !window.isVisible()) return
+    if (passiveGuide !== 'quick' || quickGuidePointerTimer || !window.isVisible()) return
     quickGuidePointerTimer = setInterval(() => updateQuickGuidePointer(window), 33)
     quickGuidePointerTimer.unref()
 }
 
-function setPopupClickThrough(clickThrough: boolean): void {
-    popupClickThrough = clickThrough
+function setPassiveGuide(mode: PassiveGuide): void {
+    if (mode === passiveGuide) return
+    stopQuickGuidePointer()
+    passiveGuide = mode
     if (popupWindow && !popupWindow.isDestroyed()) {
-        quickGuideIgnoresMouse = clickThrough
-        popupWindow.setIgnoreMouseEvents(clickThrough, { forward: true })
-        popupWindow.setFocusable(!clickThrough)
-        if (clickThrough) startQuickGuidePointer(popupWindow)
-        else stopQuickGuidePointer()
+        // The draggable quick header already uses screen coordinates. No mouse forwarding is needed.
+        quickGuideIgnoresMouse = !!mode
+        popupWindow.setIgnoreMouseEvents(quickGuideIgnoresMouse)
+        if (mode === 'quick') startQuickGuidePointer(popupWindow)
     }
 }
 
-/**
- * 当前英雄攻略/局内速查的展示方式：explicit 复用手动打开语义，clickThrough 用于非交互速查。
- */
-export function setPopupPresentation(explicit: boolean, clickThrough = false, automatic = false): void {
-    const layoutChanged = popupClickThrough !== clickThrough
-    automaticAdvice = automatic
-    if (automatic) stopQuickGuidePointer()
+export function setPopupPresentation(explicit: boolean, mode: PassiveGuide = null): void {
+    const layoutChanged = !!passiveGuide !== !!mode
     popupOpenedManually = explicit
-    setPopupClickThrough(clickThrough)
-    if (layoutChanged && !clickThrough && !explicit && popupWindow?.isVisible()) popupWindow.hide()
+    setPassiveGuide(mode)
+    if (layoutChanged && !mode && !explicit && popupWindow?.isVisible()) popupWindow.hide()
     if (layoutChanged) applyPopupWindowLayout(true)
     applyPopupWindowPreferences()
 }
@@ -340,6 +349,11 @@ export function showPopupWindowManually(): void {
     setPopupPresentation(true)
     if (popupWindow.isMinimized()) popupWindow.restore()
     applyPopupWindowLayout()
+    if (isInGame()) {
+        popupWindow.showInactive()
+        popupWindow.moveTop()
+        return
+    }
     popupWindow.show()
     popupWindow.focus()
 }
@@ -408,12 +422,13 @@ export function raiseOverlayWindow(
 export function refreshVisibleAugmentOverlayOrder(now = Date.now()): void {
     if (process.platform !== 'darwin' && !isWindowsGameFrontmost()) return
     for (const [window, enabled, name] of [
-        [floatingWindow, shouldShowAugmentTopOverlay(), 'floating'],
-        [augmentSidePanelWindow, shouldShowAugmentSidePanel(), 'augment-side-panel'],
+        [floatingWindow, shouldShowAugmentTopOverlay, 'floating'],
+        [augmentSidePanelWindow, shouldShowAugmentSidePanel, 'augment-side-panel'],
     ] as const) {
-        if (!enabled || !window || window.isDestroyed() || !requestedOverlayVisibility.has(window)) continue
+        if (!window || window.isDestroyed() || !requestedOverlayVisibility.has(window)) continue
         const lastRefresh = overlayOrderRefreshedAt.get(window)
         if (lastRefresh !== undefined && now - lastRefresh < 1500) continue
+        if (!enabled()) continue
         // 窗口在游戏后方时，isVisible 也可能返回 true。仅恢复显式请求显示的面板。
         setOverlayAlwaysOnTop(window, true, name)
         if (process.platform === 'darwin' || !window.isVisible()) window.showInactive()
@@ -769,6 +784,7 @@ export const createPopupWindow = async (
         hasShadow: false,
         skipTaskbar: true,
         closable: false,
+        focusable: !isInGame() && !passiveGuide,
         resizable: false,
         fullscreenable: false,
         alwaysOnTop: shouldKeepChampionInsightOnTop(),
@@ -779,6 +795,10 @@ export const createPopupWindow = async (
     popupWindow.on('show', () => {
         popupRequestedVisible = true
         applyPopupWindowPreferences()
+        if (popupRequestedVisible && pendingPopupSession) {
+            sendWindowEvent(popupWindow, 'live-advisor-session-changed', pendingPopupSession)
+            pendingPopupSession = null
+        }
         if (popupWindow) startQuickGuidePointer(popupWindow)
     })
     popupWindow.on('hide', () => {
@@ -786,7 +806,8 @@ export const createPopupWindow = async (
         if (!popupWindow?.isVisible()) {
             popupOpenedManually = false
             popupRequestedVisible = false
-            setPopupClickThrough(false)
+            setPassiveGuide(null)
+            if (popupWindow && !popupWindow.isDestroyed()) syncPopupFocus(popupWindow)
         }
     })
     attachWindowDiagnostics('popup', popupWindow)
@@ -800,8 +821,9 @@ export const createPopupWindow = async (
     popupWindow.on('closed', () => {
         logger.info('Popup window closed')
         popupOpenedManually = false
-        popupClickThrough = false
+        passiveGuide = null
         popupRequestedVisible = false
+        pendingPopupSession = null
         stopQuickGuidePointer()
         popupWindow = null
     })
@@ -836,7 +858,7 @@ export const createAugmentSidePanelWindow = async (
         resizable: isDev || false,
         fullscreenable: false,
         alwaysOnTop: true,
-        focusable: true,
+        focusable: false,
         ...bounds,
         webPreferences,
     })
@@ -1028,21 +1050,32 @@ export function ensureAugmentOverlayWindows(): Promise<[BrowserWindow | null, Br
     ])
 }
 
-export function notifyAllWindows(channel: string, data: unknown): void {
-    for (const window of BrowserWindow.getAllWindows()) {
-        if (window.isDestroyed()) {
-            continue
-        }
-
-        try {
-            window.webContents.send(channel, data)
-        } catch (error) {
-            logger.warn('[window-manager] failed to notify renderer window:', {
-                channel,
-                error: error instanceof Error ? error.message : String(error),
-            })
-        }
+function sendWindowEvent(window: BrowserWindow | null, channel: string, data: unknown): void {
+    if (!window || window.isDestroyed()) return
+    try {
+        window.webContents.send(channel, data)
+    } catch (error) {
+        logger.warn('[window-manager] failed to notify renderer window:', {
+            channel,
+            error: error instanceof Error ? error.message : String(error),
+        })
     }
+}
+
+export function notifyLiveAdvisorSession(state: LiveAdvisorSessionUpdate, quotaChanged: boolean): void {
+    const channel = 'live-advisor-session-changed'
+    if (quotaChanged) sendWindowEvent(mainWindow, channel, state)
+    // A hidden guide needs just the latest inventory on reopen. Always deliver match resets.
+    if (popupWindow && !popupRequestedVisible && state.snapshot) {
+        pendingPopupSession = state
+        return
+    }
+    pendingPopupSession = null
+    sendWindowEvent(popupWindow, channel, state)
+}
+
+export function notifyAllWindows(channel: string, data: unknown): void {
+    for (const window of BrowserWindow.getAllWindows()) sendWindowEvent(window, channel, data)
 }
 
 export const allowMainWindowClose = () => {

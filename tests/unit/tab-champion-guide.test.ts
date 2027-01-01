@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const m = vi.hoisted(() => ({ enabled: true, phase: 'InProgress', visible: false, clickThrough: true,
   native: { authorized: true, listening: true, gameFrontmost: true, held: false },
-  show: vi.fn(), hide: vi.fn(),
+  show: vi.fn(), hide: vi.fn(), readPreference: vi.fn(),
 }))
 vi.mock('electron', () => ({ app: { once: vi.fn() } }))
-vi.mock('../../src/main/modules/app-store.ts', () => ({ default: { get: () => m.enabled, set: (_key, value) => { m.enabled = value } } }))
+vi.mock('../../src/main/modules/app-store.ts', () => ({ default: { get: m.readPreference, set: (_key, value) => { m.enabled = value } } }))
 vi.mock('../../src/main/modules/champion-monitor-state.ts', () => ({ getChampionMonitorState: () => ({ phase: m.phase }) }))
 vi.mock('../../src/main/modules/champion-guide.ts', () => ({ showCurrentChampionGuide: m.show, hideCurrentChampionGuide: m.hide }))
 vi.mock('../../src/main/modules/window-manager.ts', () => ({ getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.clickThrough }) }))
@@ -14,10 +14,23 @@ vi.mock('../../src/main/modules/logger.ts', () => ({ default: { debug: vi.fn() }
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks(); m.enabled = true; m.phase = 'InProgress'; m.visible = false; m.clickThrough = true
   m.native = { authorized: true, listening: true, gameFrontmost: true, held: false }
+  m.readPreference.mockImplementation(() => m.enabled)
   m.show.mockImplementation(async () => { m.visible = true; return { success: true } })
   m.hide.mockImplementation(() => { m.visible = false })
 })
 describe('Tab hold without consuming game input', () => {
+  it('轮询只读一次配置，关闭后立即停止响应，再次开启立即生效', async () => {
+    const { tickTabGuide, setTabGuideEnabled } = await import('../../src/main/modules/tab-champion-guide.ts')
+    for (let n = 0; n < 20; n++) await tickTabGuide()
+    expect(setTabGuideEnabled(false).enabled).toBe(false)
+    m.native.held = true
+    await tickTabGuide()
+    expect(m.show).not.toHaveBeenCalled()
+    expect(setTabGuideEnabled(true).enabled).toBe(true)
+    await tickTabGuide()
+    expect(m.show).toHaveBeenCalledOnce()
+    expect(m.readPreference).toHaveBeenCalledTimes(1)
+  })
   it('Windows 未开启速查、非游戏前台时均不读取 Tab，游戏前台只读取按住状态', async () => {
     const { getWindowsTabState } = await vi.importActual<typeof import('../../src/main/modules/windows-game-window.ts')>('../../src/main/modules/windows-game-window.ts')
     const target = { isFrontmost: vi.fn(() => false), tabDown: vi.fn(() => true) }

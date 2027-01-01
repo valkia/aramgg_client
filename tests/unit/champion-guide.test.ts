@@ -15,8 +15,8 @@ vi.mock('../../src/main/modules/user-preferences.ts', () => ({
 vi.mock('../../src/main/modules/window-manager.ts', () => {
   const win = { isDestroyed: () => false, showInactive: m.show, moveTop: vi.fn(), hide: m.hide, webContents: { send: m.send } }
   return { ensurePopupWindow: async () => { if (m.ready) await m.ready; return win }, getPopupWindow: () => win,
-    getPopupPresentation: () => ({ visible: m.visible, clickThrough: m.presentation.mock.lastCall?.[1] === true,
-      automaticAdvice: m.presentation.mock.lastCall?.[2] === true }),
+    getPopupPresentation: () => ({ visible: m.visible, clickThrough: Boolean(m.presentation.mock.lastCall?.[1]),
+      automaticAdvice: m.presentation.mock.lastCall?.[1] === 'advisor' }),
     applyPopupWindowLayout: vi.fn(), setPopupPresentation: m.presentation }
 })
 import { showCurrentChampionGuide, hideCurrentChampionGuide } from '../../src/main/modules/champion-guide.ts'
@@ -60,7 +60,7 @@ describe('current champion guide', () => {
       expect((await showCurrentChampionGuide('advisor', () => false, 112)).success).toBe(false)
       expect((await show()).success).toBe(true)
       expect(m.show).toHaveBeenCalledOnce()
-      expect(m.presentation).toHaveBeenCalledWith(true, true, true)
+      expect(m.presentation).toHaveBeenCalledWith(true, 'advisor')
       expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ dataSource: 'live-advice', presentation: 'quick-guide' }))
       await vi.advanceTimersByTimeAsync(8000)
       expect(m.hide).toHaveBeenCalledOnce()
@@ -70,20 +70,20 @@ describe('current champion guide', () => {
     m.showDetails = false
     expect((await showCurrentChampionGuide()).success).toBe(true)
     expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ championId: 112, presentation: 'in-game', benchRecommendation: null }))
-    expect(m.presentation).toHaveBeenCalledWith(true, false)
+    expect(m.presentation).toHaveBeenCalledWith(true, null)
     expect(m.show).toHaveBeenCalledOnce()
   })
   it('requests the click-through presentation when opened by Tab', async () => {
     expect((await showCurrentChampionGuide('tab')).success).toBe(true)
     expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ presentation: 'tab-guide' }))
-    expect(m.presentation).toHaveBeenCalledWith(true, true)
+    expect(m.presentation).toHaveBeenCalledWith(true, 'tab')
   })
   it('shows the compact quick guide without taking input and hides it after eight seconds', async () => {
     vi.useFakeTimers()
     try {
       expect((await showCurrentChampionGuide('quick')).success).toBe(true)
       expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({ presentation: 'quick-guide' }))
-      expect(m.presentation).toHaveBeenCalledWith(true, true)
+      expect(m.presentation).toHaveBeenCalledWith(true, 'quick')
       await vi.advanceTimersByTimeAsync(8000)
       expect(m.hide).toHaveBeenCalledOnce()
     } finally { vi.useRealTimers() }
@@ -99,7 +99,7 @@ describe('current champion guide', () => {
       expect(m.send).toHaveBeenCalledWith('for-popup', expect.objectContaining({
         championId: 119, presentation: 'quick-guide', dataSource: 'quick-guide-test',
       }))
-      expect(m.presentation).toHaveBeenCalledWith(true, true)
+      expect(m.presentation).toHaveBeenCalledWith(true, 'quick')
       await vi.advanceTimersByTimeAsync(7999)
       expect(m.hide).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
@@ -115,7 +115,7 @@ describe('current champion guide', () => {
     expect((await showCurrentChampionGuide('preference')).success).toBe(false)
     m.hideInGame = false
     expect((await showCurrentChampionGuide('preference')).success).toBe(true)
-    expect(m.presentation).toHaveBeenCalledWith(false, false)
+    expect(m.presentation).toHaveBeenCalledWith(false, null)
   })
   it('does not flash a pending guide after hiding or leaving the match', async () => {
     let resolve!: () => void

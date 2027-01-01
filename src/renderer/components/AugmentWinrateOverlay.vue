@@ -5,7 +5,7 @@
       class="augment-overlay"
       :class="{ 'side-panel-mode': isSidePanel, 'in-game-guide-mode': inGameGuide, 'passive-guide-mode': isPassiveGuide }"
     >
-      <QuickGuideHeader v-if="isPassiveGuide && !automaticAdvice" :champion-id="Number(championId) || null" :champion-name="championName"
+      <QuickGuideHeader v-if="isPassiveGuide && !automaticAdvice" :read-only="isTabGuide" :champion-id="Number(championId) || null" :champion-name="championName"
         @close="closeOverlay('quick-guide')" />
       <header v-else-if="!isPassiveGuide" class="insight-titlebar">
         <h1>{{ isSidePanel ? t('augment.recommendation') : t('augment.championDetails') }}</h1>
@@ -20,11 +20,11 @@
       </header>
 
       <div v-if="isPassiveGuide" class="flex min-h-0 flex-col gap-1.5 pt-1.5">
-        <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview" :shop="localShop"
+        <LiveAdvisorPanel :key="`${championId}:${isQuickGuidePreview}`" compact :preview="isQuickGuidePreview" :shop="localShop" :session="guideSession"
           :champion-id="Number(championId) || null" :local-augments="displayAugments" />
         <InGameGuide v-if="championId && !automaticAdvice" compact
           :champion-id="Number(championId)" :champion-name="championName"
-          :routes="buildRoutes" :items="itemsData" :owned-items="guideItems"
+          :routes="buildRoutes" :items="localShop.catalog" :owned-items="guideItems"
           :owned-augments="guideRequest?.myAugments" :version="itemVersion" :game-time-seconds="guideRequest?.gameState?.gameTimeSeconds"
           :loading="loading || championDataLoading"
           :item-name="getItemName" :item-icon="getItemIconUrl" />
@@ -53,12 +53,12 @@
           </button>
         </div>
         <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          <LiveAdvisorPanel v-if="inGameTab === 'advisor'"
+          <LiveAdvisorPanel v-if="inGameTab === 'advisor'" :session="guideSession"
             :local-trios="augmentTrios" :shop="localShop"
             class="px-4 py-3" :champion-id="Number(championId) || null" :local-augments="displayAugments" />
           <InGameGuide v-else
             :champion-id="Number(championId)" :champion-name="championName"
-            :routes="buildRoutes" :items="itemsData" :owned-items="guideItems"
+            :routes="buildRoutes" :items="localShop.catalog" :owned-items="guideItems"
             :version="itemVersion" :game-time-seconds="guideRequest?.gameState?.gameTimeSeconds"
             :augments="displayAugments" :owned-augments="guideRequest?.myAugments" :loading="championDataLoading"
             :item-name="getItemName" :item-icon="getItemIconUrl" />
@@ -211,6 +211,7 @@
                     <img
                       v-if="augment.iconPath"
                       :src="getAugmentIconUrl(augment.iconPath)"
+                      loading="lazy" decoding="async"
                       :alt="augment.name"
                       class="augment-icon"
                     />
@@ -532,7 +533,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ExternalLink, ListOrdered, Minus, PackageCheck, PackagePlus, Sparkles, X } from 'lucide-vue-next'
 import {
   getAugmentIconUrl,
@@ -602,18 +603,19 @@ const timestamp = ref(null)
 const champSelectMode = ref(false)
 
 // 英雄数据
-const championStats = ref(null)
-const patchEvidence = ref(null)
+// IPC delivers complete snapshots. Avoid proxying hundreds of read-only catalog entries.
+const championStats = shallowRef(null)
+const patchEvidence = shallowRef(null)
 const patchAugmentNames = computed(() => Object.fromEntries(augmentBase.value.filter(augment => augment?.name).map(augment => [Number(augment.id), augment.name])))
-const augmentBase = ref([])
-const augmentStats = ref({})
-const buildData = ref(null)
-const itemsData = ref({})
+const augmentBase = shallowRef([])
+const augmentStats = shallowRef({})
+const buildData = shallowRef(null)
+const itemsData = shallowRef({})
 const itemVersion = ref('')
 const localShop = computed(() => ({ catalog: indexShopItems(itemsData.value), version: itemVersion.value }))
 const championLinks = ref({})
-const displayAugments = ref([])
-const augmentTrios = ref([])
+const displayAugments = shallowRef([])
+const augmentTrios = shallowRef([])
 const benchPreviewRecommendation = ref(null)
 const unsubscribeEvents = []
 const itemSetApplying = ref(false)
@@ -717,13 +719,11 @@ const loadItemSetAutoPreference = async () => {
   }
 }
 
+const matchesChampionCache = (id, locale) => championDataCache?.championId === id && championDataCache.locale === locale
+const isCacheFresh = () => Date.now() - championDataCache.loadedAt < CHAMPION_DATA_CACHE_TTL_MS
+
 const loadChampionDataOnce = async (requestedChampionId, requestedLocale = activeDataLocale.value) => {
-  const now = Date.now()
-  if (
-    championDataCache?.championId === requestedChampionId &&
-    championDataCache?.locale === requestedLocale &&
-    now - championDataCache.loadedAt < CHAMPION_DATA_CACHE_TTL_MS
-  ) {
+  if (matchesChampionCache(requestedChampionId, requestedLocale) && isCacheFresh()) {
     return {
       result: championDataCache.result,
       source: 'cache',
@@ -741,18 +741,6 @@ const loadChampionDataOnce = async (requestedChampionId, requestedLocale = activ
   }
 
   const promise = electronAPI.winrate.loadChampionData(requestedChampionId)
-    .then((result) => {
-      if (result?.success) {
-        championDataCache = {
-          championId: requestedChampionId,
-          locale: result.locale || requestedLocale,
-          loadedAt: Date.now(),
-          result,
-        }
-      }
-
-      return result
-    })
 
   championDataRequest = {
     championId: requestedChampionId,
@@ -987,8 +975,8 @@ const filteredAugments = computed(() => {
 })
 
 const buildRoutes = computed(() => createBuildRoutes(buildData.value))
-const guideSnapshot = ref(null)
-let guideRevision = -1
+const guideSession = shallowRef(null)
+const guideSnapshot = computed(() => guideSession.value?.snapshot)
 const guideRequest = computed(() => {
   const snapshot = guideSnapshot.value
   if (isQuickGuidePreview.value || snapshot?.source !== 'live-client' ||
@@ -1000,9 +988,8 @@ const guideItems = computed(() => guideRequest.value
   : undefined)
 
 function updateGuideSession(state) {
-  if (!state || state.revision <= guideRevision) return
-  guideRevision = state.revision
-  guideSnapshot.value = state.snapshot
+  if (!state || state.revision <= (guideSession.value?.revision ?? -1)) return
+  guideSession.value = state
   adviceReady.value = Boolean(state.result?.success && guideRequest.value && inGameTab.value !== 'advisor')
 }
 
@@ -1031,44 +1018,13 @@ const formatSkillPriority = (skillOrder) => {
   return t('augment.skillPriority', { primary, secondary, tertiary })
 }
 
-const itemNameById = computed(() => {
-  const records = Array.isArray(itemsData.value)
-    ? itemsData.value
-    : Object.values(itemsData.value || {})
-  const map = new Map()
-
-  records.forEach(item => {
-    const id = String(item?.id ?? item?.itemId ?? '')
-    if (!id) {
-      return
-    }
-
-    const name = getLocalizedText(item.name)
-    map.set(id, name || t('augment.itemFallback', { id }))
-  })
-
-  return map
-})
-
-const itemIconById = computed(() => {
-  const records = Array.isArray(itemsData.value)
-    ? itemsData.value
-    : Object.values(itemsData.value || {})
-  const map = new Map()
-
-  records.forEach(item => {
-    const id = String(item?.id ?? item?.itemId ?? '')
-    const iconUrl = item?.iconUrl || item?.iconPath || item?.image?.full || ''
-    if (id && /^https?:\/\//i.test(String(iconUrl))) {
-      map.set(id, iconUrl)
-    }
-  })
-
-  return map
-})
-
-const getItemName = (itemId) => itemNameById.value.get(String(itemId)) || t('augment.itemFallback', { id: itemId })
-const getItemIconUrl = (itemId) => itemIconById.value.get(String(itemId)) || getFallbackItemIconUrl(itemId)
+const getItemName = (itemId) => getLocalizedText(localShop.value.catalog.get(Number(itemId))?.name) ||
+  t('augment.itemFallback', { id: itemId })
+const getItemIconUrl = (itemId) => {
+  const item = localShop.value.catalog.get(Number(itemId))
+  const url = item?.iconUrl || item?.iconPath || item?.image?.full
+  return /^https?:\/\//i.test(url) ? url : getFallbackItemIconUrl(itemId)
+}
 
 /**
  * 显示浮窗
@@ -1082,8 +1038,15 @@ const showOverlay = async (data) => {
   presentation.value = nextPresentation
   isQuickGuidePreview.value = data?.dataSource === 'quick-guide-test'
   automaticAdvice.value = data?.dataSource === 'live-advice'
-  if (data && !data.pending && !data.error) {
-    lastOverlayPayload = data
+  const hasPayload = data && !data.pending && !data.error
+  if (hasPayload) lastOverlayPayload = data
+  // Inventory and advice update independently. Keep the current guide on screen during a cache refresh.
+  const id = Number(data?.championId)
+  const keepGuide = hasPayload && inGameGuide.value && visible.value && championStats.value &&
+    id === Number(championId.value) && matchesChampionCache(id, activeDataLocale.value)
+  if (keepGuide && isCacheFresh()) {
+    hideAugmentTooltip()
+    return
   }
   const startedAt = Date.now()
   const loadSequence = ++championLoadSequence
@@ -1104,16 +1067,18 @@ const showOverlay = async (data) => {
   loading.value = false
   championDataLoading.value = false
   error.value = null
-  championStats.value = null
-  patchEvidence.value = null
-  augmentTrios.value = []
-  buildData.value = null
-  itemsData.value = {}
-  championLinks.value = {}
-  // Keep the detected slots visible while the full champion list loads.
-  displayAugments.value = isSidePanel.value && data?.dataSource === 'auto-analysis'
-    ? mapIncomingAugmentsForFallback((data.augments || []).filter(aug => !aug.missing), data.winratePending === true)
-    : []
+  if (!keepGuide) {
+    championStats.value = null
+    patchEvidence.value = null
+    augmentTrios.value = []
+    buildData.value = null
+    itemsData.value = {}
+    championLinks.value = {}
+    // Keep the detected slots visible while the full champion list loads.
+    displayAugments.value = isSidePanel.value && data?.dataSource === 'auto-analysis'
+      ? mapIncomingAugmentsForFallback((data.augments || []).filter(aug => !aug.missing), data.winratePending === true)
+      : []
+  }
   if (shouldResetSelection) {
     resetOverlaySelection()
   } else {
@@ -1171,13 +1136,14 @@ const showOverlay = async (data) => {
 
     championId.value = data.championId
     // 优先使用传入的英雄名称，如果没有则后面从数据加载
-    championName.value = data.championName || ''
+    championName.value = data.championName || (keepGuide ? championName.value : '')
     championNameData.value = null
     dataSource.value = data.dataSource || 'local'
     timestamp.value = data.timestamp || Date.now()
-    await loadItemSetAutoPreference()
-    if (itemSetAutoEnabled.value) {
-      showItemSetToast('loading', t('itemSets.autoEnabledWaiting'))
+    if (!inGameGuide.value) {
+      await loadItemSetAutoPreference()
+      if (loadSequence !== championLoadSequence) return
+      if (itemSetAutoEnabled.value) showItemSetToast('loading', t('itemSets.autoEnabledWaiting'))
     }
 
     // 加载完整英雄数据
@@ -1187,7 +1153,7 @@ const showOverlay = async (data) => {
     })
     const championLoadStartedAt = Date.now()
     const requestedLocale = activeDataLocale.value
-    championDataLoading.value = true
+    championDataLoading.value = !keepGuide
     const { result, source: championDataSource } = await loadChampionDataOnce(
       requestedChampionId,
       requestedLocale
@@ -1213,6 +1179,11 @@ const showOverlay = async (data) => {
     }
 
     if (result.success) {
+      if (championDataSource !== 'cache') {
+        championDataCache = {
+          championId: requestedChampionId, locale: result.locale || requestedLocale, loadedAt: Date.now(), result,
+        }
+      }
       const {
         stats,
         augments,
@@ -1234,7 +1205,7 @@ const showOverlay = async (data) => {
       championLinks.value = linksData || {}
 
       // 设置英雄名称（优先使用传入的，否则使用从数据加载的）
-      if (!championName.value && nameData) {
+      if (!data.championName && nameData) {
         championName.value = nameData.nameCN || nameData.nameEN || t('augment.championFallback', { id: championId.value })
       }
 
@@ -1301,11 +1272,13 @@ const showOverlay = async (data) => {
       throw new Error(result.error || t('augment.dataLoadFailed'))
     }
   } catch (err) {
+    if (loadSequence !== championLoadSequence) return
     logOverlayInfo('showOverlay failed', {
       championId: data?.championId || null,
       error: err?.message || String(err),
       durationMs: Date.now() - startedAt,
     })
+    if (keepGuide) return
     if (data?.championId) {
       applyFallbackChampionData(data)
     } else {

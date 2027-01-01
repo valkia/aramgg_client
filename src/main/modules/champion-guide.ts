@@ -65,8 +65,7 @@ export async function showCurrentChampionGuide(
         return { success: false, error: 'state-changed' }
     }
     cancelQuickGuideTimer()
-    if (automatic) setPopupPresentation(true, true, true)
-    else setPopupPresentation(source !== 'preference', passive)
+    setPopupPresentation(source !== 'preference', automatic ? 'advisor' : source === 'tab' ? 'tab' : quick ? 'quick' : null)
     applyPopupWindowLayout()
     window.webContents.send('for-popup', {
         championId,

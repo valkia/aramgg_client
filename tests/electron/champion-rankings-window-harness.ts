@@ -65,6 +65,7 @@ async function run() {
       iconUrl: i === 0 ? iconCdn + 'slimetime_large.png' : i === 1 ? iconCdn + 'new_card_large.png' : null,
     }))
     await write(path.join(directory, 'items.json'), { items: [
+      ...Array.from({ length: 600 }, (_, i) => ({ id: 40000 + i, name: `Item ${40000 + i}`, priceTotal: 1200 })),
       { id: 3004, name: 'Item 3004' }, { id: 6697, name: 'Item 6697' },
       { id: 3111, name: 'Item 3111', priceTotal: 1250, price: 550, from: [1001, 1033], categories: ['Boots'] },
       { id: 1001, name: 'Boots', priceTotal: 300, categories: ['Boots'] }, { id: 1033, name: 'Cloak', priceTotal: 400 },
@@ -92,13 +93,15 @@ async function run() {
     const { getChampionDetailData } = await import('../../src/main/data-loader.ts')
     trustedIpcMain.on('renderer-ready', (event) => markRendererReady(event.sender))
     trustedIpcMain.handle('locale-get', () => ({ locale: 'zh-CN', supportedLocales: [] }))
-    trustedIpcMain.handle('store-get', () => false)
+    let preferenceReads = 0
+    trustedIpcMain.handle('store-get', () => { preferenceReads++; return false })
     const snapshot = {
       source: 'live-client', capturedAt: 100, summary: { myChampionId: 103, gameTimeSeconds: 120, enemyCount: 5, myItemCount: 2, candidateAugmentCount: 4, gold: 850 },
       request: { myItems: [3042, 1001], myAugments: [101, 102], candidateAugments: [103, 104, 105, 106] },
     }
     const liveState = { revision: 1, snapshot, trigger: null, analyzing: false, result: null }
-    trustedIpcMain.handle('live-advisor-get-session', () => liveState)
+    let sessionReads = 0
+    trustedIpcMain.handle('live-advisor-get-session', () => { sessionReads++; return liveState })
     trustedIpcMain.handle('live-advisor-get-key-status', () => ({ success: false }))
     trustedIpcMain.handle('live-advisor-get-match-snapshot', () => ({ success: true, data: snapshot }))
     trustedIpcMain.handle('lcu-get-aram-bench-recommendation', () => getAramBenchRecommendation(null))
@@ -167,11 +170,24 @@ async function run() {
     await popup.webContents.executeJavaScript('document.querySelectorAll(".in-game-tabs .tab-btn")[1].click()')
     await waitForText('.in-game-tabs + *', '64.0% · 154 场')
     checks.push('All six read-only choices and team fit, upgraded item excluded, matching local trio shown without an API key')
-    manager.setPopupPresentation(true, true)
+    manager.setPopupPresentation(true, 'quick')
     popup.webContents.send('for-popup', { championId: 103, presentation: 'quick-guide' })
     const quick = '[data-testid="quick-live-advice"]'
     await waitForText(quick, 'Card 106')
     await waitForText('[data-testid="in-game-guide"]', '合成需 950g')
+    const beforeReads = preferenceReads
+    await popup.webContents.executeJavaScript(`window.mutations = 0
+      window.benchObserver = new MutationObserver(records => { window.mutations += records.length })
+      window.benchObserver.observe(document.body, { subtree: true, childList: true, characterData: true })`)
+    for (let i = 0; i < 10; i++) {
+      popup.webContents.send('for-popup', { championId: 103, presentation: 'quick-guide' })
+      await popup.webContents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+    }
+    const mutations = await popup.webContents.executeJavaScript('window.benchObserver.disconnect(); window.mutations')
+    assert.equal(preferenceReads, beforeReads)
+    assert.equal(sessionReads, 1)
+    assert.equal(mutations, 0)
+    checks.push('Ten repeated quick views preserve the rendered guide, reuse one live session and skip item-set preferences')
     popup.webContents.send('live-advisor-session-changed', {
       ...liveState, revision: 2, result: { success: true, snapshot, trigger: 'augments', data: {
         meta: { dataVersion: version },
@@ -245,6 +261,7 @@ async function run() {
     assert.equal((await open()).success, true)
     await shown
     assert(popup.isVisible(), 'An explicit click during the current game phase may reopen the popup')
+    assert(!popup.isFocusable() && !popup.isFocused(), 'Reopening details must not take keyboard focus during game loading')
     hidden = waitForVisibilityEvent('hide', 'manual hide')
     popup.hide()
     await hidden
@@ -252,6 +269,17 @@ async function run() {
     popup.show()
     await hidden
     assert.equal(popup.isVisible(), false, 'Hide clears the manual override; automatic show remains disabled')
+    manager.applyPopupWindowPreferences('InProgress')
+    manager.showPopupWindowManually()
+    assert(!popup.isFocusable() && !popup.isFocused(), 'Manual in-game details cannot take keyboard focus')
+    manager.setPopupPresentation(true, 'tab')
+    popup.webContents.send('for-popup', { championId: 103, presentation: 'tab-guide' })
+    await waitForText(quick, '实时决策')
+    assert.equal(await popup.webContents.executeJavaScript('document.querySelectorAll("button").length'), 0)
+    assert(!popup.isFocusable() && !popup.isFocused(), 'Holding Tab must leave the game in control')
+    manager.applyPopupWindowPreferences('EndOfGame')
+    assert(popup.isFocusable(), 'Restore normal focus handling outside the game')
+    checks.push('Game loading, manual in-game details and passive Tab guide stay unfocusable, post-game details regain focusability')
     checks.push('Manual override cleared on hide; later game phase retains hide preference; explicit in-game reopen allowed; always-on-top preserved')
     const foreign = new BrowserWindow({ show: false, webPreferences: { ...prefs, preload: path.join(root, 'dist-electron/preload.cjs') } })
     await foreign.loadURL(`${origin}/owner/#/display`)
