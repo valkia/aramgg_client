@@ -24,7 +24,10 @@ function visibleAugments(highlight: YearInReviewStats['highlight']) {
 
 export function availableKinds(stats: YearInReviewStats) {
   return reviewKinds.filter(kind => {
-    if (kind === 'late') return stats.lateGames > 0 && !!stats.lateMatch
+    if (kind === 'late') {
+      const playedAt = stats.lateMatch?.playedAt
+      return stats.lateGames > 0 && playedAt !== undefined && Number.isSafeInteger(playedAt) && playedAt > 0
+    }
     if (kind === 'extras') return visibleFunStats(stats).length > 0
     if (kind === 'run') return !!stats.busiestDay
     return true
@@ -93,8 +96,9 @@ export function reviewContent(
   const name = showName ? review.playerName : ''
   const date = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
   const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  const dayBadge = (at: number) => [
-    name, date.format(at), new Date(at).toLocaleDateString(locale, { weekday: 'short' }),
+  const dayBadge = (at: Date) => [
+    name, at.toLocaleDateString(locale, { year: kind === 'late' ? 'numeric' : undefined, month: 'short', day: 'numeric' }),
+    at.toLocaleDateString(locale, { weekday: 'short' }),
   ].filter(Boolean).join('  ·  ')
   const peak = Math.max(...months)
   const month = new Date(year, months.indexOf(peak), 1).toLocaleString(locale, { month: 'long' })
@@ -192,8 +196,9 @@ export function reviewContent(
   } else if (kind === 'late' && lateMatch) {
     const { mine, ally, playedAt } = lateMatch
     portraits = ally ? [mine.id, ally.champion.id] : [mine.id]
-    badge = dayBadge(playedAt)
-    title = clock.format(playedAt)
+    const matchStart = new Date(playedAt)
+    badge = dayBadge(matchStart)
+    title = clock.format(matchStart)
     line = msg('lateLine')
     story = ally
       ? [msg('lateAlly'), (showName && ally.name) || hero(ally.champion)]
@@ -204,7 +209,7 @@ export function reviewContent(
     results = busiestDay.results
     const victories = results.filter(Boolean).length
     portraits = [busiestDay.champion.id]
-    badge = dayBadge(dayStart)
+    badge = dayBadge(new Date(dayStart))
     title = msg('dayCount', { count: results.length })
     line = ''
     const startNextDay = new Date(startedAt).toDateString() !== new Date(dayStart).toDateString()

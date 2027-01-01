@@ -270,8 +270,8 @@ export async function collectYearInReview(options: {
   // Only the December 31 card can use next January's first five hours.
   const dayEnd = Math.min(new Date(year + 1, 0, 1, DAY_START_HOUR).getTime(), Date.now() + 1)
   const entries = new Map<number, Entry>()
-  const add = (game: StoredMatchHistoryGame, counters?: SgpReviewCounters) => {
-    if (game.platformId !== platformId || game.gameCreation < start || game.gameCreation >= dayEnd ||
+  const add = (game: StoredMatchHistoryGame, at: number, counters?: SgpReviewCounters) => {
+    if (game.platformId !== platformId || at < start || at >= dayEnd ||
         !isHextechAramGame(game) || game.endOfGameResult.startsWith('Abort_') ||
         game.participants.some(p => p.gameEndedInEarlySurrender)) return
     const player = game.participants.find(p => p.puuid === puuid)
@@ -289,11 +289,15 @@ export async function collectYearInReview(options: {
     const enemyTeemo = game.participants.find(p => p.championId === TEEMO_ID && p.teamId > 0 &&
       player.teamId > 0 && p.teamId !== player.teamId && p.participantId !== player.participantId)
     entries.set(game.gameId, {
-      at: game.gameCreation, seconds: game.gameDuration, player: recordedPlayer, allies,
+      at, seconds: game.gameDuration, player: recordedPlayer, allies,
       counters: { ...previous?.counters, ...counters }, enemyTeemo,
     })
   }
-  for (const game of localGames) add(game)
+  for (const game of localGames) {
+    // Local history substitutes collectedAt when gameCreation is missing. Only a dated match belongs in a recap.
+    if (!Number.isSafeInteger(game.gameCreation) || game.gameCreation === game.collectedAt) continue
+    add(game, game.gameCreation)
+  }
 
   const fetched = new Set<number>()
   const count = SGP_MATCH_HISTORY_MAX_PAGE_SIZE
@@ -315,10 +319,12 @@ export async function collectYearInReview(options: {
     for (const raw of rawGames) {
       // Never let a missing timestamp default to today's collection date.
       const game = normalizeGame(raw, platformId, 0)
-      if (!game || game.gameCreation <= 0 || game.platformId !== platformId) continue
+      if (!game || game.platformId !== platformId) continue
+      const at = game.gameCreation > 0 ? game.gameCreation : Number(raw.gameStartTimestamp)
+      if (!Number.isSafeInteger(at) || at <= 0) continue
       fetched.add(game.gameId)
-      if (game.gameCreation < start) pastStart = true
-      add(game, raw.reviewCounters)
+      if (at < start) pastStart = true
+      add(game, at, raw.reviewCounters)
     }
     if (rawGames.length < count || pastStart) break
     if (fetched.size === before) {

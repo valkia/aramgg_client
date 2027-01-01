@@ -584,6 +584,57 @@ describe('year in review', () => {
     expect(reviewContent({ ...review, stats: { ...explorer, augmentProgress: null } }, false, translate, 'persona')?.line).toBe('什么海克斯都尝一下')
   })
 
+  it('never selects the collection time of an undated local game as a late-night match', async () => {
+    const collected = new Date(year, 11, 31, 4, 58).getTime()
+    const played = new Date(year, 8, 6, 4, 17).getTime()
+    vi.spyOn(Date, 'now').mockReturnValue(collected)
+    const localGames = [
+      normalizeGame({ ...game(1), gameCreation: undefined }, platformId, collected)!,
+      normalizeGame(game(2, played), platformId, collected)!,
+    ]
+    const review = await collectYearInReview({
+      year, puuid, platformId, labels, localGames, signal: new AbortController().signal,
+      sgp: { getHextechAramSummaries: vi.fn().mockRejectedValue(new Error('offline')) },
+    })
+    expect(review.stats).toMatchObject({ games: 1, lateGames: 1, lateMatch: { playedAt: played } })
+    const { t } = createI18n({ legacy: false, locale: 'zh-CN', messages }).global
+    const card = reviewContent({ ...review, year, locale: 'zh-CN', playerName: 'Me' }, false,
+      (key, params) => t(key, params || {}), 'late')!
+    const weekday = new Date(played).toLocaleDateString('zh-CN', { weekday: 'short' })
+    expect(card.badge).toBe(`${year}年9月6日  ·  ${weekday}`)
+    expect(card.caption).toContain(card.badge + '\n04:17')
+  })
+
+  it('keeps the match year on New Year’s Day and does not format a missing start as today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(year + 1, 0, 1, 4, 30))
+      const played = new Date(year, 0, 1, 1, 23)
+      const { stats } = await query(vi.fn().mockResolvedValue([game(1, played.getTime())]))
+      const review = { year, locale: 'zh-CN' as const, playerName: 'Me', partial: null, stats }
+      const { t } = createI18n({ legacy: false, locale: review.locale, messages }).global
+      const card = () => reviewContent(review, true, (key, params) => t(key, params || {}), 'late')
+      expect(card()?.caption).toContain(`Me  ·  ${year}年1月1日  ·  ${played.toLocaleDateString('zh-CN', { weekday: 'short' })}\n01:23`)
+      Reflect.deleteProperty(stats!.lateMatch!, 'playedAt')
+      expect(card()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recovers the match start from the summary when a cached game only has its collection date', async () => {
+    const played = new Date(year, 5, 16, 3, 23).getTime()
+    const collected = new Date(year, 6, 18, 4, 44).getTime()
+    const raw = { ...game(42), gameCreation: undefined, gameStartTimestamp: played }
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: { games: [{ json: raw }] } })
+    const sgp = new SgpMatchHistoryService({ getEntitlementsAccessToken: async () => 'test' } as unknown as LCUService)
+    const { stats } = await collectYearInReview({
+      year, puuid, platformId, labels, sgp, signal: new AbortController().signal,
+      localGames: [normalizeGame(game(42, collected), platformId, collected)!],
+    })
+    expect(stats).toMatchObject({ games: 1, lateGames: 1, lateMatch: { playedAt: played } })
+  })
+
   it('picks the latest local pre-5 AM start and a real teammate from that match, independent of the annual duo', async () => {
     const time = (day: number, hour: number, minute: number) => new Date(year, 3, day, hour, minute).getTime()
     const matches = [time(1, 4, 17), time(2, 1, 30), time(3, 5, 0), time(4, 23, 59), time(5, 0, 0)].map((at, i) => {

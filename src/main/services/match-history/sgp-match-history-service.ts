@@ -167,7 +167,7 @@ function compactSummary(value: AnyRecord, reviewPuuid?: string): SgpSummary {
     queueId: value.queueId,
     endOfGameResult: value.endOfGameResult,
     participants: participants.map(compactParticipant).filter((participant) => participant !== null),
-    ...(owner ? { reviewCounters: reviewCounters(owner) } : {}),
+    ...(owner ? { gameStartTimestamp: value.gameStartTimestamp, reviewCounters: reviewCounters(owner) } : {}),
   }
 }
 
