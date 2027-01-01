@@ -9,6 +9,7 @@ import {
   resolveTrustedClientDataUrl,
 } from '../shared/client-data-security.ts'
 import { rankAugmentRecommendations } from '../shared/augment-ranking.ts'
+import { getAugmentIconUrl } from '../shared/augment-icon.ts'
 import { mapChampionRankings } from './services/champion-rankings.ts'
 import { buildChampionPatchEvidence } from './services/patch-evidence.ts'
 import type { ChampionRankings, SupportedDataLocale } from '../shared/ipc-contract.ts'
@@ -1823,14 +1824,15 @@ function mapAugmentWithBase(augmentId: any, augmentBaseById: Record<string, any>
 }
 
 function mapPublicAugmentBase(augment: any): any {
+  const iconUrl = typeof augment.iconUrl === 'string' ? getAugmentIconUrl(augment.iconUrl) || null : null
   return {
     id: augment.id,
     name: augment.name,
     rarity: normalizeRarity(augment),
     rarityName: augment.rarityName || null,
     rarityDisplayName: augment.rarityDisplayName || null,
-    iconPath: augment.iconUrl || null,
-    iconUrl: augment.iconUrl || null,
+    iconPath: iconUrl,
+    iconUrl,
     key: augment.key || null,
     enabled: augment.enabled ?? null,
     description: augment.description || null,

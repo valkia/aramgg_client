@@ -57,7 +57,7 @@
       <!-- 第 1 名首选卡片 -->
       <article class="rounded-lg border-2 border-[#c29c6d]/75 bg-[#c29c6d]/12 p-2.5">
         <div class="flex items-center gap-2">
-          <img v-if="topCandidate.iconUrl" :src="topCandidate.iconUrl" :alt="topCandidate.name" class="h-8 w-8 shrink-0 rounded border border-white/20" />
+          <img v-if="topCandidate.iconUrl" :src="getAugmentIconUrl(topCandidate.iconUrl)" :alt="topCandidate.name" class="h-8 w-8 shrink-0 rounded border border-white/20" />
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
               <span class="rounded bg-[#c29c6d] px-1.5 py-0.5 text-[10px] font-bold text-[#101318]">
@@ -91,7 +91,7 @@
           class="rounded border border-white/10 bg-white/[0.03] px-2 py-1.5"
         >
           <div class="flex items-center gap-2">
-            <img v-if="cand.iconUrl" :src="cand.iconUrl" :alt="cand.name" class="h-6 w-6 shrink-0 rounded border border-white/15" />
+            <img v-if="cand.iconUrl" :src="getAugmentIconUrl(cand.iconUrl)" :alt="cand.name" class="h-6 w-6 shrink-0 rounded border border-white/15" />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
                 <span class="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[var(--lol-muted)]">
@@ -223,6 +223,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getAugmentIconUrl } from '../../service/cdn'
 import type { LiveAdvisorQuotaInfo, LiveAdvisorResponse } from '../../../shared/live-advisor-types.ts'
 
 const props = defineProps<{

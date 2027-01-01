@@ -6,6 +6,8 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { electronAPI, hasElectronAPI } from './native/electron-api.ts'
 import { initRendererAnalytics, trackErrorEvent, trackPageView, trackAnalyticsEvent } from './services/analytics.ts'
 import { i18n, setAppLocale } from './i18n/index.ts'
+import { getAugmentIconFallback } from '../shared/augment-icon.ts'
+import augmentPlaceholder from './assets/augment-placeholder.svg?inline'
 
 let appMounted = false
 
@@ -68,6 +70,13 @@ const analyticsEnabledForWindow = shouldInitializeAnalyticsForCurrentWindow()
  * 设置全局错误监听
  */
 function setupGlobalErrorHandling(app) {
+  // Image errors do not bubble. Include tooltips, old recap entries and online advice.
+  document.addEventListener('error', ({ target }) => {
+    if (!(target instanceof HTMLImageElement)) return
+    const fallback = getAugmentIconFallback(target.src, augmentPlaceholder)
+    if (fallback) target.src = fallback
+  }, true)
+
   // Vue 错误处理器
   app.config.errorHandler = (err, instance, info) => {
     const normalizedError = normalizeError(err)

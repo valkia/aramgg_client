@@ -1,4 +1,5 @@
 import { net } from 'electron'
+import { getAugmentIconUrl } from '../../shared/augment-icon.ts'
 import logger from '../modules/logger.ts'
 import type LCUService from './lcu/lcu-service.ts'
 import { getLocalizedAssetText } from './match-history/asset-labels.ts'
@@ -742,19 +743,6 @@ function getChampionIconUrl(championId: number | null, fallbackUrl = ''): string
   return championId
     ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${championId}.png`
     : ''
-}
-
-function getAugmentIconUrl(iconPath: string): string {
-  if (!iconPath) {
-    return ''
-  }
-
-  if (/^https?:\/\//i.test(iconPath)) {
-    return iconPath
-  }
-
-  const cleanPath = iconPath.toLowerCase().replace(/\\/g, '/')
-  return `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/${cleanPath}`
 }
 
 async function createChampion(championId: number | null, fallbackName = ''): Promise<SnapshotChampion> {

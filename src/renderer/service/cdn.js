@@ -46,28 +46,7 @@ export function getItemIconUrl(itemId) {
   return `https://cdn.dtodo.cn/hextech/item-icons/${itemId}.png`;
 }
 
-/**
- * Get augment icon URL from Community Dragon CDN
- * @param {string} iconPath - Icon path from augment data
- * @returns {string} Augment icon URL
- */
-export function getAugmentIconUrl(iconPath) {
-  if (!iconPath) {
-    return '';
-  }
-
-  if (/^https?:\/\//i.test(iconPath)) {
-    return iconPath;
-  }
-
-  // Community Dragon CDN base URL
-  const baseUrl = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default';
-
-  // Clean up and normalize the path
-  const cleanPath = iconPath.toLowerCase().replace(/\\/g, '/');
-
-  return `${baseUrl}/${cleanPath}`;
-}
+export { getAugmentIconUrl } from '../../shared/augment-icon.ts'
 
 /**
  * Get spell icon URL

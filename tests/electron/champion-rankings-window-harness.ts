@@ -46,7 +46,12 @@ async function run() {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   process.env.VITE_DEV_SERVER_URL = origin
-  session.defaultSession.webRequest.onBeforeRequest((details, callback) => callback({ cancel: /^https?:/.test(details.url) && !details.url.startsWith(`${origin}/`) }))
+  const iconCdn = 'https://cdn.dtodo.cn/hextech/augment-icons/'
+  const iconRequests: string[] = []
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    if (details.url.startsWith(iconCdn)) iconRequests.push(details.url.slice(iconCdn.length))
+    callback({ cancel: /^https?:/.test(details.url) && !details.url.startsWith(`${origin}/`) })
+  })
   try {
     const version = '99.0.0'
     const champion = { id: 103, name: 'Smoke Ahri', alias: 'Ahri', title: 'Smoke Fox', stats: { tier: 1, winRate: 0.55, pickRate: 0.1, games: null, date: '2026-10-28', source: 'fixture', region: 'test' } }
@@ -55,7 +60,10 @@ async function run() {
     await write(path.join(dataDir, 'data', 'current.json'), { locale: 'zh-CN', dataVersion: version })
     await write(path.join(directory, 'manifest.json'), { locale: 'zh-CN', dataVersion: version, files: ['champions.json', 'items.json', 'augments.json', 'champion-shards/index.json', 'champions/103.json'].map((p) => ({ path: p })) })
     await write(path.join(directory, 'champions.json'), { locale: 'zh-CN', dataVersion: version, data: [champion] })
-    const augments = [101, 102, 103, 104, 105, 106].map(id => ({ id, name: `Card ${id}`, rarity: 1 }))
+    const augments = Array.from({ length: 234 }, (_, i) => ({
+      id: 101 + i, name: `Card ${101 + i}`, rarity: 1,
+      iconUrl: i === 0 ? iconCdn + 'slimetime_large.png' : i === 1 ? iconCdn + 'new_card_large.png' : null,
+    }))
     await write(path.join(directory, 'items.json'), { items: [
       { id: 3004, name: 'Item 3004' }, { id: 6697, name: 'Item 6697' },
       { id: 3111, name: 'Item 3111', priceTotal: 1250, price: 550, from: [1001, 1033], categories: ['Boots'] },
@@ -118,6 +126,18 @@ async function run() {
     assert.equal(popup.isAlwaysOnTop(), false)
     const prefs = popup.webContents.getLastWebPreferences()
     assert(prefs.contextIsolation && prefs.sandbox && prefs.webSecurity && !prefs.nodeIntegration)
+    await popup.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      const start = Date.now()
+      function check() {
+        const icons = [...document.querySelectorAll('img.augment-icon')]
+        if (icons.length === 2 && icons.every(img => img.src.startsWith('data:image/svg+xml') && img.naturalWidth > 0)) return resolve(true)
+        if (Date.now() - start > 5000) return reject(new Error('Missing offline icon fallback'))
+        setTimeout(check, 30)
+      }
+      check()
+    })`)
+    assert.deepEqual([...iconRequests].sort(), ['new_card_large.png', 'new_card_small.png', 'slimetime_large.png', 'slimetime_small.png'])
+    checks.push('Full-size icons requested first, failed requests retried once at small size, local fallback decoded offline')
     await fs.writeFile(path.join(output, 'champion-detail.png'), (await popup.webContents.capturePage()).toPNG())
     const waitForText = (selector: string, expected: string) => popup.webContents.executeJavaScript(`
       new Promise((resolve, reject) => {
